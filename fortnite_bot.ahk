@@ -924,7 +924,7 @@ global SC := {
 global LogBuf := []
 global UI := {gui: 0, status: 0, logEdit: 0, visible: false, hkKeys: []
     , edVision: 0, edBypass: 0, edHud: 0, keyGui: 0, afkGui: 0, extGui: 0
-    , panel: 0, detailGui: 0, detailOpen: false, mainSize: "", coordEdits: Map(), trayModeMenu: 0, trayTimerMenu: 0, trayPerfMenu: 0, trayStartItem: ""}
+    , panel: 0, detailGui: 0, detailOpen: false, mainSize: "", afkCoordDraft: 0, trayModeMenu: 0, trayTimerMenu: 0, trayPerfMenu: 0, trayStartItem: ""}
 ; Сквозной мини-HUD поверх игры (F2): прозрачен для мыши, не крадёт фокус, скрыт от захвата
 global HUD := {gui: 0, bar: 0, l1: 0, l2: 0, l3: 0, on: false, lastKey: "", lastPosAt: 0}
 ; Окно «Зрение»: живой кадр игры с рамками распознавания (F3)
@@ -12128,7 +12128,13 @@ PanelFillDc(dc, rect, color) {
     finally DllCall("gdi32\DeleteObject", "Ptr", brush)
 }
 
-PanelNavView(view) => view = "advanced" ? "settings" : (view = "report" ? "startup" : view)
+PanelNavView(view) {
+    switch view {
+        case "advanced", "coords": return "settings"
+        case "report": return "startup"
+        default: return view
+    }
+}
 
 PanelDrawButton(id, info, msg, hwnd) {
     global UI
@@ -12298,10 +12304,14 @@ PanelBackdrop() {
             art.Rect(200, 192, 668, 1, c.line)
             art.Rect(200, 291, 668, 1, c.line)
         case "advanced":
-            art.Card(180, 131, 708, 214, 12, c.card, c.line)
-            for x in [198, 426, 654]
-                art.Card(x, 259, 216, 48, 6, c.well)
-            art.Card(180, 361, 708, 207, 12, c.card, c.line)
+            art.Card(180, 132, 708, 398, 12, c.card, c.line)
+            for y in [215, 292, 369, 446]
+                art.Rect(200, y, 668, 1, c.line)
+        case "coords":
+            art.Card(180, 132, 708, 288, 12, c.card, c.line)
+            for x in [200, 428, 656]
+                art.Card(x, 333, 212, 66, 6, c.well)
+            art.Rect(180, 444, 708, 1, c.line)
         case "startup":
             art.Card(180, 88, 708, 237, 12, c.card, c.line)
             art.Rect(180, 349, 708, 1, c.line)
@@ -12350,7 +12360,7 @@ PanelGo(view) {
                 control.Visible := false
         }
         p.view := view
-        if (view = "home" || (PanelNavView(view) = "startup" && PanelNavView(old) != "startup"))
+        if (view = "home" || view = "coords" || (PanelNavView(view) = "startup" && PanelNavView(old) != "startup"))
             p.windowAt := 0
         PanelBackdrop()
         PanelPut(p.heading, p.titles[view])
@@ -12360,7 +12370,12 @@ PanelGo(view) {
         if (old != "")
             p.nav[PanelNavView(old)].Redraw()
         if UI.visible {
-            focus := view = "advanced" ? p.backSettings : (view = "report" ? p.backStartup : nav)
+            focus := nav
+            switch view {
+                case "advanced": focus := old = "coords" ? UI.btnCoords : p.backSettings
+                case "coords": focus := p.backAdvanced
+                case "report": focus := p.backStartup
+            }
             focus.Focus()
         }
         nav.Redraw()
@@ -12369,8 +12384,6 @@ PanelGo(view) {
         RefreshLog()
     else if (view = "finds")
         RefreshPanelFindings(true)
-    else if (view = "advanced")
-        PanelUpdateCoords(true)
     else if (view = "report")
         PanelPut(p.startupNote, "Без путей и содержимого журнала. Ничего не отправляется автоматически.")
     UpdateUiStatus()
@@ -12617,32 +12630,40 @@ PanelBuildAdvanced() {
     global UI
     p := UI.panel, p.buildView := "advanced"
     p.backSettings := PanelButton([180, 88, 147, 31], "‹  Настройки", PanelGo.Bind("settings"), , "canvas")
-    PanelText([198, 146, 672, 25], "Координаты кнопок", 13, "bold")
-    PanelText([198, 176, 672, 19], "Предпросмотр X / Y для выбранного размера. Сохранённые точки не меняются.", 9, "norm", "muted")
-    p.coordPick := PanelCombo([198, 205, 230, 25], ["База FORMA", "1920 × 1080", "2560 × 1440", "3840 × 2160"
-        , "Мой экран", "Окно Fortnite", "Свой размер"])
-    p.coordPick.OnEvent("Change", PanelSelectCoords)
-    p.coordSize := PanelAdd("Edit", [440, 203, 111, 27], "", 9, "norm", "ink", "well", "Center -E0x200 +Border Limit24")
+    for i, task in [["btnAfk", "Матчи и лимиты…", "Свои таймеры, очередь, действия после матча и отряд.", ShowAfkSettings.Bind(1)]
+        , ["btnWindow", "Окно и ЦП…", "Нагрузка, облачная игра, мини-HUD и спящий режим.", ShowAfkSettings.Bind(2)]
+        , ["btnCoords", "Координаты кнопок  ›", "Посмотреть точки под размер окна или изменить их.", PanelGo.Bind("coords")]
+        , ["btnExt", "XP, маршрут и Discord…", "Действия по таймеру, запись маршрута и уведомления.", ShowExtraSettings]
+        , ["btnKeys", "Горячие клавиши…", "Назначения клавиш и сервисные действия.", ShowKeySettings]] {
+        y := 157 + (i - 1) * 77
+        UI.%task[1]% := PanelButton([200, y, 229, 36], task[2], task[4])
+        PanelText([450, y + 2, 418, 40], task[3], 10, "norm", "muted")
+    }
+}
+
+PanelBuildCoords() {
+    global UI
+    p := UI.panel, p.buildView := "coords"
+    p.backAdvanced := PanelButton([180, 88, 166, 31], "‹  Дополнительно", PanelGo.Bind("advanced"), , "canvas")
+    PanelText([200, 151, 668, 25], "Предпросмотр X / Y", 13, "bold")
+    PanelText([200, 190, 300, 20], "Размер для расчёта", 10, "bold")
+    p.coordPick := PanelCombo([200, 216, 300, 26], ["Авто · окно Fortnite", "База профиля"
+        , "1920 × 1080", "2560 × 1440", "3840 × 2160", "Основной экран", "Свой размер"])
+    p.coordPick.OnEvent("Change", PanelUpdateCoords)
+    p.coordSizeLabel := PanelText([523, 190, 345, 20], "Ширина × высота", 10, "bold")
+    p.coordSize := PanelAdd("Edit", [523, 213, 176, 27], "", 10, "norm", "ink", "well", "Center -E0x200 +Border Limit24")
     cue := "1600 × 900"
     SendMessage(0x1501, 0, StrPtr(cue), p.coordSize) ; EM_SETCUEBANNER
-    p.coordDesktop := PanelButton([562, 202, 91, 29], "Мой экран", OnPanelDesktopCoords, , , , 9)
-    p.coordCalc := PanelButton([663, 202, 102, 29], "Рассчитать", OnPanelCalculateCoords, "primary", , , 9)
-    p.refreshCoords := PanelButton([775, 202, 95, 29], "Обновить", PanelSelectCoords, , , , 9)
-    p.coordHint := PanelText([198, 238, 672, 19], "", 9, "norm", "muted")
-    p.coordError := PanelText([198, 315, 672, 18], "", 9, "norm", "danger")
+    p.coordSize.OnEvent("Change", PanelUpdateCoords)
+    p.coordHint := PanelText([200, 261, 668, 25], "", 10, "norm", "muted")
+    p.coordNote := PanelText([200, 294, 668, 22], "", 9, "norm", "muted")
     for i, label in ["Играть", "Параметры", "В лобби"] {
-        x := 210 + (i - 1) * 228
-        PanelText([x, 265, 190, 17], label, 9, "norm", "muted", "well")
-        p.coordValues.Push(PanelText([x, 282, 190, 22], "", 11, "bold", "ink", "well"))
+        x := 214 + (i - 1) * 228
+        PanelText([x, 342, 184, 17], label, 9, "norm", "muted", "well")
+        p.coordValues.Push(PanelText([x, 365, 184, 24], "", 12, "bold", "ink", "well"))
     }
-
-    PanelText([198, 375, 672, 25], "Подробные настройки", 13, "bold")
-    UI.btnAfk := PanelButton([198, 407, 208, 34], "Матчи и лимиты…", ShowAfkSettings)
-    PanelText([423, 413, 447, 25], "Лимиты, отряд, профиль ЦП и изменение точек.", 9, "norm", "muted")
-    UI.btnExt := PanelButton([198, 452, 208, 34], "XP, маршрут и Discord…", ShowExtraSettings)
-    PanelText([423, 458, 447, 25], "Действия XP, запись маршрута, уведомления.", 9, "norm", "muted")
-    UI.btnKeys := PanelButton([198, 497, 208, 34], "Горячие клавиши…", ShowKeySettings)
-    PanelText([423, 503, 447, 25], "Назначения клавиш и сервисные действия.", 9, "norm", "muted")
+    p.editCoords := PanelButton([180, 469, 194, 35], "Изменить точки…", ShowAfkSettings.Bind(3), , "canvas")
+    p.coordEditHint := PanelText([392, 472, 496, 49], "", 9, "norm", "muted", "canvas")
 }
 
 PanelBuildLog() {
@@ -12948,11 +12969,11 @@ BuildGui() {
     UI.gui := g, UI.visible := false, UI.status := 0
     UI.mainSize := "w" Round(w * scale) " h" Round(h * scale)
     p := {gui:g, w:w, h:h, scale:scale, colors:PanelPalette(CFG.panelTheme), view:"", buildView:"", token:0, gdiModule:0
-        , views:Map("home", [], "log", [], "settings", [], "advanced", [], "finds", [], "startup", [], "report", [])
+        , views:Map("home", [], "log", [], "settings", [], "advanced", [], "coords", [], "finds", [], "startup", [], "report", [])
         , titles:Map("home", "Сеанс", "log", "Журнал", "settings", "Настройки", "advanced", "Дополнительно"
-            , "finds", "Находки", "startup", "Проверка запуска", "report", "Сводка запуска")
+            , "coords", "Координаты кнопок", "finds", "Находки", "startup", "Проверка запуска", "report", "Сводка запуска")
         , nav:Map(), paint:[], buttons:Map(), values:Map(), coordValues:[], stopValues:[], stopLoaded:-1
-        , coordChoice:0, preview:0, customSize:0, themeWarning:"", settingsWarning:""
+        , customSize:0, themeWarning:"", settingsWarning:""
         , windowAt:0, windowTarget:0, actionKey:"", actionHwnd:0, actionGeneration:0
         , startupShown:0, startupProbe:0, startupTesting:false
         , logDirty:false, logSnapshot:0, logText:""
@@ -12966,6 +12987,7 @@ BuildGui() {
     PanelBuildLog()
     PanelBuildSettings()
     PanelBuildAdvanced()
+    PanelBuildCoords()
     PanelBuildFinds()
     PanelBuildStartup()
     p.buildView := ""
@@ -13090,70 +13112,64 @@ PanelWindowSnapshot(target) {
     return {hwnd:0, cloud:"", minimized:false, focused:false}
 }
 
-PanelClientPreview() {
-    ; Только размер: не активируем окно и не меняем ST.cloudTarget или ST.hwnd.
-    window := PanelWindowSnapshot(FindGameWindowCandidate())
-    return window.hwnd && !window.minimized ? GetClientArea(window.hwnd) : 0
+PanelClientPreview(window := 0) {
+    ; Только размер клиента: не активируем окно и не меняем ST.cloudTarget или ST.hwnd.
+    if !window
+        window := PanelWindowSnapshot(FindGameWindowCandidate())
+    return window.hwnd && !window.minimized ? GetClientArea(window.hwnd, true) : 0
 }
 
-PanelSelectCoords(*) {
-    global UI
-    p := UI.panel
-    if (p.coordPick.Value = 7 && p.customSize)
-        p.coordSize.Value := p.customSize.w " × " p.customSize.h
-    PanelPut(p.coordError, "")
-    PanelUpdateCoords(true)
+PanelParseCoordSize(text) {
+    if !RegExMatch(text, "i)^\h*([0-9]{1,5})\h*[x×х]\h*([0-9]{1,5})\h*$", &size)
+        return 0
+    w := Integer(size[1]), h := Integer(size[2])
+    return (w >= 1 && w <= 16384 && h >= 1 && h <= 16384) ? {w:w, h:h} : 0
 }
 
-OnPanelDesktopCoords(*) {
-    global UI
-    p := UI.panel
-    p.coordSize.Value := A_ScreenWidth " × " A_ScreenHeight
-    p.coordPick.Value := 5
-    PanelSelectCoords()
-}
-
-OnPanelCalculateCoords(*) {
-    global UI
-    p := UI.panel
-    if (!RegExMatch(p.coordSize.Value, "i)^\h*([0-9]{1,5})\h*[x×х]\h*([0-9]{1,5})\h*$", &size)
-        || Integer(size[1]) < 1 || Integer(size[1]) > 16384 || Integer(size[2]) < 1 || Integer(size[2]) > 16384) {
-        PanelPut(p.coordError, "Введите Ш × В от 1 до 16384, например 1600 × 900.")
-        return
-    }
-    p.customSize := {w:Integer(size[1]), h:Integer(size[2])}
-    p.coordPick.Value := 7
-    PanelSelectCoords()
-}
-
-PanelUpdateCoords(force := false) {
+PanelUpdateCoords(*) {
     global CFG, UI
-    p := UI.panel, choice := p.coordPick.Value
-    if (choice < 1 || choice > 7)
-        choice := 1
-    if (force || p.coordChoice != choice) {
-        p.coordChoice := choice, p.preview := 0
-        switch choice {
-            case 2, 3, 4:
-                size := [[1920,1080], [2560,1440], [3840,2160]][choice - 1]
-                p.preview := {w:size[1], h:size[2]}
-            case 5:
-                p.preview := {w:A_ScreenWidth, h:A_ScreenHeight}
-            case 6:
-                try p.preview := PanelClientPreview()
-            case 7:
-                p.preview := p.customSize
-        }
+    p := UI.panel
+    if (!p || !UI.visible || p.view != "coords")
+        return
+    choice := p.coordPick.Value, custom := choice = 7
+    p.coordSize.Visible := custom, p.coordSizeLabel.Visible := custom
+    ref := {w:CFG.coordRefW, h:CFG.coordRefH}
+    source := "База профиля", note := "X / Y от левого верхнего угла выбранной области."
+    switch choice {
+        case 1:
+            window := PanelReadWindow(), area := PanelClientPreview(window)
+            if area {
+                ref := area, source := window.cloud != "" ? "Размер облачного окна" : "Размер окна Fortnite"
+                note := "Размер клиентской области без рамок обновляется автоматически."
+            } else if !window.hwnd
+                source := "Окно Fortnite не найдено · база профиля"
+            else if window.minimized
+                source := "Окно свёрнуто · база профиля"
+            else
+                source := "Размер окна недоступен · база профиля"
+        case 3, 4, 5:
+            size := [[1920,1080], [2560,1440], [3840,2160]][choice - 2]
+            ref := {w:size[1], h:size[2]}, source := "Размер предпросмотра"
+        case 6:
+            ref := {w:A_ScreenWidth, h:A_ScreenHeight}, source := "Основной экран"
+        case 7:
+            size := PanelParseCoordSize(p.coordSize.Value)
+            if size {
+                p.customSize := size, ref := size, source := "Введённый размер"
+            } else {
+                note := "Введите два целых числа от 1 до 16384, например 1600 × 900."
+                if p.customSize
+                    ref := p.customSize, source := "Последний расчёт"
+            }
     }
-    ref := p.preview ? p.preview : {w:CFG.coordRefW, h:CFG.coordRefH}
-    hint := ref.w " × " ref.h " · X / Y"
-    if (!p.preview && choice = 6)
-        hint := "Нет окна · показана база"
-    else if (!p.preview && choice = 7)
-        hint := "Введите размер и нажмите «Рассчитать» · показана база"
-    PanelPut(p.coordHint, hint)
+    PanelPut(p.coordHint, source ": " ref.w " × " ref.h)
+    PanelPut(p.coordNote, note)
     for i, point in [[CFG.playNormX, CFG.playNormY], [CFG.optNormX, CFG.optNormY], [CFG.leaveNormX, CFG.leaveNormY]]
         PanelPut(p.coordValues[i], Round(point[1] * ref.w) "  /  " Round(point[2] * ref.h))
+    canEdit := PanelCanEditSetup()
+    p.editCoords.Enabled := canEdit
+    PanelPut(p.coordEditHint, canEdit ? "Предпросмотр не меняет профиль. Точки из редактора применяются после сохранения."
+        : "Предпросмотр доступен без изменений. Чтобы изменить точки, остановите сеанс.")
 }
 
 PanelMatchClock(now) {
@@ -13382,6 +13398,8 @@ UpdateUiStatus() {
             RefreshPanelFindings()
         case "settings":
             PanelRefreshSettings()
+        case "coords":
+            PanelUpdateCoords()
         case "startup", "report":
             PanelUpdateStartup()
     }
@@ -13438,12 +13456,13 @@ HidePanelStatus(*) {
         UI.detailGui.Hide()
 }
 
-ShowAfkSettings(*) {
+ShowAfkSettings(page := 1, *) {
     global UI
+    CancelCoordPick(false)
     if UI.afkGui {
         SyncAfkFields()
-        UI.afkTabs.Value := 1
-        UI.afkResult.Value := PanelCanEditSetup() ? "Сохраните изменения, чтобы оставить их после перезапуска." : "Остановите сеанс перед сохранением."
+        UI.afkTabs.Value := page
+        UI.afkResult.Value := PanelCanEditSetup() ? "Изменения применяются только при сохранении." : "Остановите сеанс перед сохранением."
         UI.afkGui.Show()
         return
     }
@@ -13512,19 +13531,21 @@ ShowAfkSettings(*) {
     bSave := g.AddButton("x18 y458 w306 h33", "Сохранить настройки")
     bResetStats := g.AddButton("x334 y458 w240 h33", "Сброс статистики…")
     UI.afkResult := g.AddText("x18 y497 w556 h34", PanelCanEditSetup()
-        ? "Сохраните изменения, чтобы оставить их после перезапуска." : "Остановите сеанс перед сохранением.")
+        ? "Изменения применяются только при сохранении." : "Остановите сеанс перед сохранением.")
     bSave.OnEvent("Click", OnSaveAfkSettings)
     bResetStats.OnEvent("Click", (*) => OnResetStats())
     g.OnEvent("Close", (*) => HideAfkSettings())
     g.OnEvent("Escape", (*) => HideAfkSettings())
     ApplyWindowChrome(g.Hwnd, true, false)
     SyncAfkFields()
+    tab.Value := page
     g.Show("w592 h539")
 }
 
 HideAfkSettings(*) {
     global UI
     CancelCoordPick(false)
+    UI.afkCoordDraft := 0
     if UI.afkGui
         UI.afkGui.Hide()
 }
@@ -13571,9 +13592,10 @@ CalcNormFromCursor(mx, my, area) {
 }
 
 CoordPickTick() {
-    global CFG, ST, UI
-    if !ST.pickActive {
+    global ST, UI
+    if (!ST.pickActive || !UI.afkCoordDraft || !PanelCanEditSetup()) {
         SetTimer(CoordPickTick, 0)
+        CancelCoordPick(false)
         return
     }
     label := CoordKindRu(ST.pickKind)
@@ -13593,8 +13615,13 @@ CoordPickTick() {
     CoordMode("Mouse", "Screen")
     mx := 0, my := 0
     MouseGetPos(&mx, &my)
-    hwnd := GetGameWindow()
-    area := hwnd ? GetClientArea(hwnd) : 0
+    window := PanelWindowSnapshot(FindGameWindowCandidate()), area := PanelClientPreview(window)
+    if (window.hwnd && !area) {
+        warn := "Разверните окно Fortnite и повторите захват точки."
+        UI.afkResult.Value := warn
+        Flash(warn, 3200)
+        return
+    }
     srcNote := "окно игры"
     if !area {
         ; Если игра закрыта — пересчитываем относительно монитора, где стоит курсор
@@ -13622,16 +13649,13 @@ CoordPickTick() {
         Flash(warn, 3400)
         return
     }
-    if (kind = "opt")
-        CFG.optNormX := res.nx, CFG.optNormY := res.ny
-    else if (kind = "leave")
-        CFG.leaveNormX := res.nx, CFG.leaveNormY := res.ny
-    else
-        CFG.playNormX := res.nx, CFG.playNormY := res.ny
-    ref := GetSelectedRefSize()
-    SyncCoordFields(ref.w, ref.h)
+    if (!UI.afkCoordDraft || !PanelCanEditSetup())
+        return
+    draft := ReadAfkCoordDraft(), fieldX := kind "NormX", fieldY := kind "NormY"
+    draft.%fieldX% := res.nx, draft.%fieldY% := res.ny
+    ShowAfkCoordDraft(draft)
     PlayAlertBeep(1046, 90)
-    done := "Захвачено «" label "»: (" res.rx "," res.ry ") [" srcNote "] — нажмите «Сохранить»."
+    done := "Черновик «" label "»: (" res.rx "," res.ry ") [" srcNote "] — нажмите «Сохранить настройки»."
     Log("[+] " done)
     try {
         if UI.afkGui
@@ -13843,42 +13867,59 @@ GetSelectedRefSize() {
     return {w: 1920, h: 1080}
 }
 
-SyncCoordFields(refW, refH) {
-    global CFG, UI
-    try {
-        UI.edPlayX.Value := Round(CFG.playNormX * refW)
-        UI.edPlayY.Value := Round(CFG.playNormY * refH)
-        UI.edOptX.Value := Round(CFG.optNormX * refW)
-        UI.edOptY.Value := Round(CFG.optNormY * refH)
-        UI.edLeaveX.Value := Round(CFG.leaveNormX * refW)
-        UI.edLeaveY.Value := Round(CFG.leaveNormY * refH)
+AfkCoordFields() {
+    static fields := [["playNormX", "edPlayX", "w"], ["playNormY", "edPlayY", "h"]
+        , ["optNormX", "edOptX", "w"], ["optNormY", "edOptY", "h"]
+        , ["leaveNormX", "edLeaveX", "w"], ["leaveNormY", "edLeaveY", "h"]]
+    return fields
+}
+
+ShowAfkCoordDraft(draft) {
+    global UI
+    UI.afkCoordDraft := draft
+    for spec in AfkCoordFields()
+        UI.%spec[2]%.Value := Round(draft.%spec[1]% * draft.%spec[3]%)
+}
+
+ReadAfkCoordDraft() {
+    global UI
+    draft := UI.afkCoordDraft.Clone()
+    for spec in AfkCoordFields() {
+        edge := draft.%spec[3]%, current := Round(draft.%spec[1]% * edge)
+        px := ParseNumSafe(UI.%spec[2]%.Value, current, 0, edge, true)
+        ; Нет правки поля — сохраняем дробную точность точки до округления для показа.
+        if (px != current)
+            draft.%spec[1]% := Round(Clamp(px, 1, edge - 1) / edge, 5)
     }
+    return draft
 }
 
 OnResPresetChange(*) {
-    global CFG, UI
+    global UI
     if !PanelCanEditSetup() {
         UI.afkResult.Value := "Остановите сеанс перед изменением координат."
         return
     }
-    ref := GetSelectedRefSize()
-    CFG.coordRefW := ref.w, CFG.coordRefH := ref.h
-    SyncCoordFields(ref.w, ref.h)
-    try UI.afkResult.Value := "Показаны координаты для " ref.w "×" ref.h " (масштабируются автоматически)."
+    CancelCoordPick(false)
+    draft := ReadAfkCoordDraft(), ref := GetSelectedRefSize()
+    draft.w := ref.w, draft.h := ref.h
+    ShowAfkCoordDraft(draft)
+    UI.afkResult.Value := "Черновик для " ref.w " × " ref.h ". Точки не изменятся до сохранения."
 }
 
 OnResetCoords(*) {
-    global CFG, UI
+    global UI
     if !PanelCanEditSetup() {
         UI.afkResult.Value := "Остановите сеанс перед изменением координат."
         return
     }
-    CFG.playNormX := 0.1365, CFG.playNormY := 0.8444
-    CFG.optNormX := 0.8738, CFG.optNormY := 0.0674
-    CFG.leaveNormX := 0.8105, CFG.leaveNormY := 0.1604
-    ref := GetSelectedRefSize()
-    SyncCoordFields(ref.w, ref.h)
-    try UI.afkResult.Value := "Стандартные координаты восстановлены (" ref.w "×" ref.h "). Нажмите «Сохранить»."
+    CancelCoordPick(false)
+    draft := UI.afkCoordDraft.Clone()
+    draft.playNormX := 0.1365, draft.playNormY := 0.8444
+    draft.optNormX := 0.8738, draft.optNormY := 0.0674
+    draft.leaveNormX := 0.8105, draft.leaveNormY := 0.1604
+    ShowAfkCoordDraft(draft)
+    UI.afkResult.Value := "Стандартные точки в черновике. Нажмите «Сохранить настройки» для применения."
 }
 
 SyncAfkFields() {
@@ -13910,7 +13951,10 @@ SyncAfkFields() {
         UI.cbHideCap.Value := CFG.hideFromCapture ? 1 : 0
         UI.ddResPreset.Value := (CFG.coordRefW = 1920 && CFG.coordRefH = 1080) ? 1
             : ((CFG.coordRefW = 2560 && CFG.coordRefH = 1440) ? 2 : ((CFG.coordRefW = 3840 && CFG.coordRefH = 2160) ? 3 : 5))
-        SyncCoordFields(CFG.coordRefW, CFG.coordRefH)
+        draft := {w:CFG.coordRefW, h:CFG.coordRefH}
+        for spec in AfkCoordFields()
+            draft.%spec[1]% := CFG.%spec[1]%
+        ShowAfkCoordDraft(draft)
     }
 }
 
@@ -13942,6 +13986,11 @@ OnSaveAfkSettings(*) {
             return
         }
         limits.Push(value)
+    }
+    draft := ReadAfkCoordDraft()
+    if !PanelCanEditSetup() {
+        UI.afkResult.Value := "Остановите сеанс перед сохранением."
+        return
     }
     CFG.matchMaxMin := limits[1], CFG.lobbyDelaySec := limits[2], CFG.stopAfterMin := limits[3], CFG.maxRounds := limits[4]
     CFG.squadGraceSec := ParseNumSafe(UI.edSquadGrace.Value, 45, 10, 300, true)
@@ -13982,16 +14031,10 @@ OnSaveAfkSettings(*) {
                 DllCall("user32\SetWindowDisplayAffinity", "Ptr", w.Hwnd, "UInt", aff, "Int")
         }
     }
-    ; Сохранение лимитов не должно округлять нормированные координаты из профиля.
-    rw := CFG.coordRefW, rh := CFG.coordRefH
-    for spec in [["playNormX", UI.edPlayX, rw], ["playNormY", UI.edPlayY, rh]
-        , ["optNormX", UI.edOptX, rw], ["optNormY", UI.edOptY, rh]
-        , ["leaveNormX", UI.edLeaveX, rw], ["leaveNormY", UI.edLeaveY, rh]] {
-        current := Round(CFG.%spec[1]% * spec[3])
-        px := ParseNumSafe(spec[2].Value, current, 1, spec[3] - 1, true)
-        if (px != current)
-            CFG.%spec[1]% := Round(px / spec[3], 5)
-    }
+    CFG.coordRefW := draft.w, CFG.coordRefH := draft.h
+    for spec in AfkCoordFields()
+        CFG.%spec[1]% := draft.%spec[1]%
+    ShowAfkCoordDraft(draft)
     ok := SaveSettings()
     UpdateTrayChecks()
     UpdateUiStatus()
@@ -14309,7 +14352,7 @@ BuildTrayMenu() {
     tm.Add("Окно «Зрение» (F3)", (*) => ToggleVision())
     tm.Add("Сохранить кадр и отчёт (Ctrl+F5)", OnSaveCalibration)
     tm.Add("Сохранить пару DryRun (Ctrl+Shift+F5)", OnSaveDryPair)
-    tm.Add("Матчи и лимиты…", ShowAfkSettings)
+    tm.Add("Матчи и лимиты…", ShowAfkSettings.Bind(1))
     tm.Add("AFK XP, маршрут и Discord…", (*) => ShowExtraSettings())
     tm.Add("Клавиши и сервис…", (*) => ShowKeySettings())
     tm.Add("Открыть папку с журналом", (*) => OnOpenFolder())

@@ -60,7 +60,7 @@ RunPanelTests() {
         TestPanelWindows(folder)
         FileAppend("OK: TestPanelWindows`n", "*", "UTF-8-RAW")
         for test in [TestPanelNavigation, TestPanelJournal, TestPanelTheme, TestPanelSettings, TestPanelCoordinates
-            , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport
+            , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport
             , TestPanelStartupProbe, TestPanelFallback] {
             test()
             FileAppend("OK: " test.Name "`n", "*", "UTF-8-RAW")
@@ -132,6 +132,13 @@ PanelSelectAdvanced() {
     PanelSelectView("settings")
     PanelClick(UI.panel.advancedLink)
     PanelCheck(UI.panel.view = "advanced" && PanelIsVisible(UI.panel.backSettings), "открыт дополнительный раздел")
+}
+
+PanelSelectCoords() {
+    global UI
+    PanelSelectAdvanced()
+    PanelClick(UI.btnCoords)
+    PanelCheck(UI.panel.view = "coords" && PanelIsVisible(UI.panel.coordPick), "открыт предпросмотр координат")
 }
 
 TestPanelWindows(folder) {
@@ -284,10 +291,26 @@ TestPanelNavigation() {
         , "клавиатурный переход в настройки: готовые варианты и сохранённый свой лимит")
     CheckPanelPageBounds()
     PanelClick(p.advancedLink)
-    PanelCheck(p.view = "advanced" && p.backSettings.Focused && PanelIsVisible(p.coordPick)
-        && !PanelIsVisible(p.stopChoice) && !PanelIsVisible(p.themeChoice), "дополнительный раздел с явным возвратом")
+    PanelCheck(p.view = "advanced" && p.backSettings.Focused && PanelIsVisible(UI.btnCoords)
+        && !PanelIsVisible(p.coordPick) && !PanelIsVisible(p.coordSize) && !PanelIsVisible(p.editCoords)
+        && !PanelIsVisible(p.stopChoice) && !PanelIsVisible(p.themeChoice), "дополнительный раздел показывает задачи, не поля")
     CheckPanelPageBounds()
-    for item in [[UI.btnAfk, "afkGui"], [UI.btnExt, "extGui"], [UI.btnKeys, "keyGui"]] {
+    PanelPress(UI.btnCoords, 0x20)
+    PanelCheck(p.view = "coords" && p.heading.Value = "Координаты кнопок" && PanelNavView(p.view) = "settings"
+        && p.backAdvanced.Focused && PanelIsVisible(p.coordPick) && !PanelIsVisible(p.coordSize) && !PanelIsVisible(p.coordSizeLabel)
+        && PanelIsVisible(UI.btnEmergency) && !PanelIsVisible(UI.btnCoords), "отдельная страница, фокус возврата и видимый стоп")
+    CheckPanelPageBounds()
+    PanelPress(p.backAdvanced, 0x20)
+    PanelCheck(p.view = "advanced" && UI.btnCoords.Focused && !PanelIsVisible(p.coordPick), "возврат фокусирует исходную задачу")
+    PanelClick(UI.btnAfk)
+    PanelCheck(PanelIsVisible(UI.afkGui) && UI.afkTabs.Value = 1 && PanelIsVisible(UI.edMatchMin)
+        && !PanelIsVisible(UI.ddPerf) && !PanelIsVisible(UI.edPlayX), "отдельный вход в лимиты")
+    HideAfkSettings()
+    PanelClick(UI.btnWindow)
+    PanelCheck(PanelIsVisible(UI.afkGui) && UI.afkTabs.Value = 2 && PanelIsVisible(UI.ddPerf) && !PanelIsVisible(UI.edMatchMin)
+        , "отдельный вход в окно и ЦП")
+    HideAfkSettings()
+    for item in [[UI.btnExt, "extGui"], [UI.btnKeys, "keyGui"]] {
         PanelClick(item[1])
         dialog := UI.%item[2]%
         PanelCheck(dialog && PanelIsVisible(dialog), "открывается существующий диалог " item[2])
@@ -525,50 +548,170 @@ TestPanelSettings() {
     HideAfkSettings()
     PanelSelectView("settings")
     PanelCheck(p.stopChoice.Text = "Свой лимит: 99.5 мин", "точный лимит из диалога отображается на обычной странице")
-    configText := FileRead(ini)
-    PanelSelectAdvanced()
-    PanelChooseCombo(p.coordPick, 3)
-    PanelCheck(InStr(p.coordHint.Value, "2560 × 1440")
-        && p.coordValues[1].Value = Round(CFG.playNormX*2560) "  /  " Round(CFG.playNormY*1440), "масштаб координат для пресета")
-    PanelChooseCombo(p.coordPick, 5)
-    PanelCheck(InStr(p.coordHint.Value, A_ScreenWidth " × " A_ScreenHeight), "масштаб для рабочего стола")
-    PanelChooseCombo(p.coordPick, 6)
-    PanelClick(p.refreshCoords)
-    PanelCheck(InStr(p.coordHint.Value, "Нет окна") && p.coordValues[1].Value = Round(CFG.playNormX*CFG.coordRefW) "  /  " Round(CFG.playNormY*CFG.coordRefH)
-        && FileRead(ini) == configText && !ST.hwnd, "без игры показана база, сам предпросмотр ничего не записывает")
-    PanelChooseCombo(p.coordPick, 1)
+}
+
+CheckPanelCoordPoints(w, h) {
+    global CFG, UI
+    for i, point in [[CFG.playNormX, CFG.playNormY], [CFG.optNormX, CFG.optNormY], [CFG.leaveNormX, CFG.leaveNormY]]
+        PanelCheck(UI.panel.coordValues[i].Value == Round(point[1] * w) "  /  " Round(point[2] * h)
+            , "точка " i " для " w " × " h)
 }
 
 TestPanelCoordinates() {
     global CFG, ST, UI
-    PanelSelectAdvanced()
+    PanelSelectCoords()
     p := UI.panel, ini := FileRead(CFG.iniFile), log := FileRead(CFG.logFile, "UTF-8"), before := CFG.Clone()
+    PanelCheck(p.coordPick.Value = 1 && InStr(p.coordHint.Value, "Окно Fortnite не найдено · база профиля")
+        && InStr(p.coordHint.Value, "1600 × 900"), "автоматический размер с явным переходом на базу без окна")
+    CheckPanelCoordPoints(1600, 900)
+    for item in [[2, CFG.coordRefW, CFG.coordRefH], [3, 1920, 1080], [4, 2560, 1440], [5, 3840, 2160]
+        , [6, A_ScreenWidth, A_ScreenHeight]] {
+        PanelChooseCombo(p.coordPick, item[1])
+        PanelCheck(InStr(p.coordHint.Value, item[2] " × " item[3]) && !PanelIsVisible(p.coordSize), "фиксированный размер " item[1])
+        CheckPanelCoordPoints(item[2], item[3])
+    }
+    p.windowAt := 0
+    UpdateUiStatus()
+    PanelCheck(!p.windowAt, "фиксированный размер не ищет окно")
     PanelChooseCombo(p.coordPick, 7)
-    PanelCheck(InStr(p.coordHint.Value, "показана база"), "пустой свой размер не считается рассчитанным")
-    for value in ["1600x900", " 1600 X 900 ", "1600 × 900", "1600 х 900"] {
+    PanelCheck(PanelIsVisible(p.coordSize) && PanelIsVisible(p.coordSizeLabel) && InStr(p.coordHint.Value, "База профиля")
+        && InStr(p.coordNote.Value, "Введите"), "свой размер показывает поле и подсказку")
+    CheckPanelPageBounds()
+    for value in ["1280x720", " 1920 X 1080 ", "3840 × 2160", "1600 х 900"] {
+        size := PanelParseCoordSize(value)
         PanelType(p.coordSize, value)
-        PanelClick(p.coordCalc)
-        PanelCheck(p.coordPick.Value = 7 && p.coordSize.Value = "1600 × 900"
-            && InStr(p.coordHint.Value, "1600 × 900") && !p.coordError.Value, "свой размер: " value)
-        for i, point in [[CFG.playNormX, CFG.playNormY], [CFG.optNormX, CFG.optNormY], [CFG.leaveNormX, CFG.leaveNormY]]
-            PanelCheck(p.coordValues[i].Value = Round(point[1] * 1600) "  /  " Round(point[2] * 900), "пересчитана точка " i)
+        PanelCheck(p.coordSize.Value == value && InStr(p.coordHint.Value, "Введённый размер: " size.w " × " size.h)
+            && !InStr(p.coordNote.Value, "Введите"), "свой размер пересчитывается без кнопки: " value)
+        CheckPanelCoordPoints(size.w, size.h)
     }
     for value in ["", "0x900", "-1x900", "1.5x900", "900", "20000x900", "1600x900 тест"] {
         PanelType(p.coordSize, value)
-        PanelClick(p.coordCalc)
-        PanelCheck(InStr(p.coordError.Value, "Введите") && p.coordPick.Value = 7 && InStr(p.coordHint.Value, "1600 × 900")
+        PanelCheck(InStr(p.coordNote.Value, "Введите") && p.coordPick.Value = 7 && p.coordHint.Value = "Последний расчёт: 1600 × 900"
             , "неверный размер не меняет предыдущий расчёт: " value)
+        CheckPanelCoordPoints(1600, 900)
     }
-    PanelClick(p.coordDesktop)
-    size := A_ScreenWidth " × " A_ScreenHeight
-    PanelCheck(p.coordPick.Value = 5 && p.coordSize.Value = size && InStr(p.coordHint.Value, size) && !p.coordError.Value
-        , "кнопка использует реальный размер экрана")
+    PanelType(p.coordSize, "1600 × 900")
+    PanelChooseCombo(p.coordPick, 6)
+    PanelCheck(InStr(p.coordHint.Value, A_ScreenWidth " × " A_ScreenHeight) && !PanelIsVisible(p.coordSize), "размер основного экрана")
     PanelChooseCombo(p.coordPick, 7)
-    PanelCheck(p.coordSize.Value = "1600 × 900" && InStr(p.coordHint.Value, "1600 × 900"), "свой размер восстанавливается в поле")
+    PanelCheck(p.coordSize.Value = "1600 × 900" && InStr(p.coordHint.Value, "Введённый размер"), "свой размер остаётся в поле")
     for key, value in before.OwnProps()
         PanelCheck(CFG.%key% == value, "предпросмотр не меняет CFG." key)
     PanelCheck(FileRead(CFG.iniFile) == ini && FileRead(CFG.logFile, "UTF-8") == log && !ST.hwnd && !ST.captureSeq
-        , "подгонка не сохраняет профиль, не захватывает игру и не пишет журнал")
+        , "предпросмотр не сохраняет профиль, не захватывает игру и не пишет журнал")
+    PanelChooseCombo(p.coordPick, 1)
+}
+
+WaitForCoordHint(expected) {
+    global UI
+    deadline := A_TickCount + 4000
+    while (UI.panel.coordHint.Value != expected && A_TickCount < deadline)
+        Sleep(25) ; Ждём штатное обновление, не вызываем обработчик напрямую.
+    PanelCheck(UI.panel.coordHint.Value = expected, "ожидали «" expected "», получили «" UI.panel.coordHint.Value "»")
+}
+
+TestPanelLiveCoords() {
+    global CFG, ST, UI
+    p := UI.panel, prevTitle := CFG.winTitle, pid := 0, title := "FORMA — размер клиента (тест) " ProcessExist()
+    ini := FileRead(CFG.iniFile), log := FileRead(CFG.logFile, "UTF-8"), before := ST.Clone()
+    noWindow := "Окно Fortnite не найдено · база профиля: " CFG.coordRefW " × " CFG.coordRefH
+    try {
+        CFG.winTitle := title " ahk_class AutoHotkeyGUI"
+        PanelSelectCoords()
+        PanelCheck(p.coordHint.Value = noWindow, "до появления окна используется точная база INI")
+        SetTimer(UpdateUiStatus, 400)
+        Run('"' A_AhkPath '" /ErrorStdOut=UTF-8 "' A_ScriptFullPath '" --window-fixture "' title '"', , , &pid)
+        game := WinWait("ahk_class AutoHotkeyGUI ahk_pid " pid, , 5)
+        PanelCheck(game, "окно для предпросмотра запущено")
+        win := "ahk_id " game, prefix := "Размер окна Fortnite: "
+        WinGetClientPos(, , &w, &h, win)
+        WaitForCoordHint(prefix w " × " h)
+        CheckPanelCoordPoints(w, h)
+        WinGetPos(, , &ow, &oh, win)
+        PanelCheck(DllCall("user32\SetWindowPos", "Ptr", game, "Ptr", 0, "Int", 0, "Int", 0
+            , "Int", ow + 96, "Int", oh + 72, "UInt", 0x16, "Int"), "изменили размер тестового окна без активации")
+        WinGetClientPos(, , &rw, &rh, win)
+        PanelCheck(rw != w && rh != h, "размер клиента действительно изменился")
+        WaitForCoordHint(prefix rw " × " rh)
+        CheckPanelCoordPoints(rw, rh)
+        PanelCheck(!WinActive(win), "предпросмотр не активирует тестовое окно")
+        WinMinimize(win)
+        WaitForCoordHint("Окно свёрнуто · база профиля: " CFG.coordRefW " × " CFG.coordRefH)
+        CheckPanelCoordPoints(CFG.coordRefW, CFG.coordRefH)
+        DllCall("user32\ShowWindow", "Ptr", game, "Int", 4) ; SW_SHOWNOACTIVATE
+        WaitForCoordHint(prefix rw " × " rh)
+        CheckPanelCoordPoints(rw, rh)
+        ProcessClose(pid)
+        PanelCheck(!ProcessWaitClose(pid, 4), "тестовое окно закрыто")
+        pid := 0
+        WaitForCoordHint(noWindow)
+        CheckPanelCoordPoints(CFG.coordRefW, CFG.coordRefH)
+        HideGui()
+        p.windowAt := 0
+        UpdateUiStatus()
+        PanelCheck(!p.windowAt, "скрытый предпросмотр не ищет окно")
+        ShowGui()
+        PanelCheck(p.view = "coords" && p.windowAt && p.coordHint.Value = noWindow, "возврат на страницу обновляет размер")
+        PanelClick(p.backAdvanced)
+        p.windowAt := 0
+        UpdateUiStatus()
+        PanelCheck(!p.windowAt && !PanelIsVisible(p.coordPick), "страница задач не обновляет скрытый предпросмотр")
+        for key in ["hwnd", "cloudTarget", "captureSeq", "lastShot", "capHistory", "capSlowN", "capNoPrintT", "dryPair", "inputEpoch", "startGeneration"]
+            PanelCheck(ST.%key% == before.%key%, "автоматический размер не меняет ST." key)
+        PanelCheck(!ST.running && !ST.held.Count && FileRead(CFG.iniFile) == ini && FileRead(CFG.logFile, "UTF-8") == log
+            , "автоматический размер не захватывает кадры, не пишет журнал и не меняет профиль или ввод")
+    } finally {
+        SetTimer(UpdateUiStatus, 0)
+        CFG.winTitle := prevTitle, p.windowAt := 0
+        if pid
+            try ProcessClose(pid)
+        if !UI.visible
+            ShowGui()
+        UpdateUiStatus()
+    }
+}
+
+TestPanelCoordEditor() {
+    global CFG, ST, UI
+    PanelSelectCoords()
+    p := UI.panel, ini := FileRead(CFG.iniFile), point := CFG.playNormX, w := CFG.coordRefW, h := CFG.coordRefH
+    PanelChooseCombo(p.coordPick, 2)
+    ST.running := true
+    try {
+        UpdateUiStatus()
+        PanelCheck(!p.editCoords.Enabled && PanelIsVisible(p.coordValues[1]) && InStr(p.coordEditHint.Value, "остановите сеанс")
+            , "при работающем сеансе предпросмотр остаётся, редактор заблокирован")
+    } finally {
+        ST.running := false
+        UpdateUiStatus()
+    }
+    PanelClick(p.editCoords)
+    PanelCheck(PanelIsVisible(UI.afkGui) && UI.afkTabs.Value = 3 && PanelIsVisible(UI.edPlayX) && !PanelIsVisible(UI.edMatchMin)
+        && UI.ddResPreset.Value = 5 && Number(UI.edPlayX.Value) = Round(point * w), "редактор открыт на точной базе профиля")
+    PanelChooseCombo(UI.ddResPreset, 2)
+    PanelCheck(Number(UI.edPlayX.Value) = Round(point * 2560) && ReadAfkCoordDraft().playNormX = point && CFG.coordRefW = w
+        , "смена базы не округляет нормированную точку и не применяется сразу")
+    OnResetCoords()
+    UpdateUiStatus()
+    PanelCheck(Number(UI.edPlayX.Value) = Round(0.1365 * 2560) && FileRead(CFG.iniFile) == ini && CFG.playNormX = point
+        , "сброс меняет только черновик")
+    CheckPanelCoordPoints(w, h)
+    HideAfkSettings()
+    PanelClick(p.editCoords)
+    PanelCheck(UI.afkTabs.Value = 3 && UI.ddResPreset.Value = 5 && Number(UI.edPlayX.Value) = Round(point * w)
+        , "закрытие выбрасывает черновик без изменения точек")
+    PanelChooseCombo(UI.ddResPreset, 3)
+    playY := CFG.playNormY, changedY := 1234
+    UI.edPlayY.Value := changedY
+    OnSaveAfkSettings()
+    PanelCheck(CFG.coordRefW = 3840 && CFG.coordRefH = 2160 && CFG.playNormX = point && CFG.playNormY = Round(changedY / 2160, 5)
+        && Number(IniRead(CFG.iniFile, "coords", "coordRefW")) = 3840 && Number(IniRead(CFG.iniFile, "coords", "playNormX")) = point
+        && Number(IniRead(CFG.iniFile, "coords", "playNormY")) = CFG.playNormY, "сохранение применяет только выбранную базу и изменённую точку")
+    CheckPanelCoordPoints(3840, 2160)
+    ; Возвращаем профиль перед остальными тестами.
+    CFG.coordRefW := w, CFG.coordRefH := h, CFG.playNormY := playY
+    PanelCheck(SaveSettings(), "восстановлен профиль теста")
+    HideAfkSettings()
     PanelChooseCombo(p.coordPick, 1)
 }
 

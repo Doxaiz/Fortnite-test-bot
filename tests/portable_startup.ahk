@@ -72,10 +72,7 @@ TestPortableExe(source, scenario, dll) {
             CheckLoadedLegacyProfile(win, text, version[1], pid)
         ; Меняем тему через нативный список только в окне тестового EXE.
         ClickPortableButton(win, "Настройки")
-        selection := FindPortableChoice(win, "Светлая")
-        SendMessage(0x14E, selection.index, 0, , "ahk_id " selection.hwnd) ; CB_SETCURSEL
-        id := DllCall("user32\GetDlgCtrlID", "Ptr", selection.hwnd, "Int")
-        PostMessage(0x111, 0x10000 | id, selection.hwnd, , win) ; WM_COMMAND / CBN_SELCHANGE
+        ChoosePortableOption(win, "Светлая")
         deadline := A_TickCount + 4000
         while (A_TickCount < deadline && IniRead(ini, "ui", "theme", "") != "light")
             Sleep(80)
@@ -174,18 +171,30 @@ CheckLoadedLegacyProfile(win, text, version, pid) {
     ClickPortableButton(win, "Матчи и лимиты…")
     dialog := WinWait("FORMA v" version " — дополнительные настройки ahk_pid " pid, , 4)
     PortableCheck(dialog, "не открылся диалог с точными лимитами")
-    CheckPortableLimitFields(dialog)
-    PostMessage(0x10, 0, 0, , "ahk_id " dialog) ; WM_CLOSE: скрываем только отдельный диалог.
-    deadline := A_TickCount + 4000
-    while (DllCall("user32\IsWindowVisible", "Ptr", dialog, "Int") && A_TickCount < deadline)
-        Sleep(40)
-    PortableCheck(!DllCall("user32\IsWindowVisible", "Ptr", dialog, "Int"), "диалог не скрылся")
+    CheckPortableNumericFields(dialog, [17.25, 37, 77.5, 13], "Старые лимиты")
+    HidePortableDialog(dialog)
+    ClickPortableButton(win, "Координаты кнопок  ›")
+    ChoosePortableOption(win, "База профиля")
+    WaitForPortableText(win, "База профиля: 1600 × 900", true)
+    ClickPortableButton(win, "Изменить точки…")
+    PortableCheck(WinWait("ahk_id " dialog, , 4), "не открылся редактор координат")
+    WaitForPortableText("ahk_id " dialog, "Базовое разрешение:", true)
+    CheckPortableNumericFields(dialog, [Round(0.13753 * 1600)], "Старая точка «Играть»")
+    HidePortableDialog(dialog)
     ClickPortableButton(win, "Находки")
     WaitForPortableText(win, "Всего: 7", true)
     WaitForPortableText(win, "Старая находка FORMA (тест)")
 }
 
-CheckPortableLimitFields(dialog) {
+HidePortableDialog(dialog) {
+    PostMessage(0x10, 0, 0, , "ahk_id " dialog) ; WM_CLOSE: скрываем только отдельный диалог.
+    deadline := A_TickCount + 4000
+    while (DllCall("user32\IsWindowVisible", "Ptr", dialog, "Int") && A_TickCount < deadline)
+        Sleep(40)
+    PortableCheck(!DllCall("user32\IsWindowVisible", "Ptr", dialog, "Int"), "диалог не скрылся")
+}
+
+CheckPortableNumericFields(dialog, expected, fields) {
     deadline := A_TickCount + 4000
     while (A_TickCount < deadline) {
         numbers := [], allText := ""
@@ -198,10 +207,10 @@ CheckPortableLimitFields(dialog) {
                 numbers.Push(Number(text))
         }
         missing := 0
-        for expected in [17.25, 37, 77.5, 13] {
+        for wanted in expected {
             matched := false
             for value in numbers {
-                if (value = expected) {
+                if (value = wanted) {
                     matched := true
                     break
                 }
@@ -212,7 +221,7 @@ CheckPortableLimitFields(dialog) {
             return
         Sleep(80)
     }
-    throw Error("Старые лимиты не отображены: " allText)
+    throw Error("Не отображаются ожидаемые поля («" fields "»): " allText)
 }
 
 WaitForPortableLog(path, marker, savedLog) {
@@ -240,6 +249,13 @@ ClickPortableButton(win, caption) {
     WinActivate(win)
     button := ControlGetHwnd(caption, win)
     SendMessage(0xF5, 0, 0, , "ahk_id " button) ; BM_CLICK
+}
+
+ChoosePortableOption(win, label) {
+    selection := FindPortableChoice(win, label)
+    SendMessage(0x14E, selection.index, 0, , "ahk_id " selection.hwnd) ; CB_SETCURSEL
+    id := DllCall("user32\GetDlgCtrlID", "Ptr", selection.hwnd, "Int")
+    PostMessage(0x111, 0x10000 | id, selection.hwnd, , win) ; WM_COMMAND / CBN_SELCHANGE
 }
 
 FindPortableChoice(win, label) {
