@@ -3,7 +3,7 @@
 #Include ../fortnite_bot.ahk
 #SingleInstance Off
 
-; GUI integration only. No Init(), hotkeys or game ticks. These windows are local fixtures.
+; GUI integration only. No Init(), hotkeys or game ticks. Start/stop targets an isolated fixture with a delayed tick.
 if (A_Args.Length = 2 && A_Args[1] = "--window-fixture") {
     fixture := Gui("-DPIScale", A_Args[2])
     fixture.Show("NA w480 h320")
@@ -784,16 +784,29 @@ TestPanelActions() {
         UpdateUiStatus()
         PanelClick(UI.btnStart)
         PanelCheck(!ST.cancelHold && !ST.paused, "очередь возобновляется отдельной командой")
+        PanelSelectView("log")
+        PanelClick(UI.btnEmergency)
+        PanelCheck(!ST.running && UI.btnEmergency.Enabled && InStr(UI.logEdit.Value, "СТОП (аварийный стоп)")
+            , "аварийный стоп доступен и из журнала")
+        PanelSelectView("home")
+        PanelCheck(CFG.dryRun && UI.btnStart.Text = "Начать проверку" && UI.btnStart.Enabled && PanelIsVisible(UI.ddMode)
+            , "после остановки снова доступны режим и явный запуск")
+        loopMs := CFG.loopMs
+        try {
+            CFG.loopMs := 3600000 ; Проверяем команду запуска, но не даём рабочему тику выполниться.
+            PanelClick(UI.btnStart)
+            PanelCheck(ST.running && ST.hwnd = game && !ST.startWorkers && !ST.captureSeq && !ST.held.Count
+                && UI.btnStart.Text = "Пауза", "явный клик запускает DryRun в показанном окне")
+        } finally {
+            OnStop("конец теста панели")
+            CFG.loopMs := loopMs, ST.hwnd := 0
+        }
     } finally {
         CFG.winExe := prevExe
         if pid
             try ProcessClose(pid)
         p.windowAt := 0
     }
-    PanelSelectView("log")
-    PanelClick(UI.btnEmergency)
-    PanelCheck(!ST.running && UI.btnEmergency.Enabled && InStr(UI.logEdit.Value, "СТОП (аварийный стоп)")
-        , "аварийный стоп доступен и из журнала")
 }
 
 TestPanelStartupReport() {

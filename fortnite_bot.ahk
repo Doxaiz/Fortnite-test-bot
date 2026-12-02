@@ -12916,12 +12916,15 @@ PanelRefreshSettings() {
     p.backgroundChoice.Enabled := canEdit, p.stopChoice.Enabled := canEdit
     PanelPut(p.settingsNote, canEdit ? "" : (ST.stopActionKind != "" ? "Сначала отмените действие автостопа на странице «Сеанс»."
         : "Остановите сеанс, чтобы изменить ввод или автостоп."))
-    finish := CFG.stopAfterMin <= 0 ? "Таймер выключен. Свой лимит задаётся в «Матчи и лимиты»."
-        : (CFG.finishMatch && (CFG.botMode = "auto" || CFG.botMode = "queue")
-            ? "Если идёт матч, остановка после его завершения." : "Считает время сеанса, кроме пауз.")
+    if (CFG.stopAfterMin > 0)
+        finish := CFG.finishMatch && (CFG.botMode = "auto" || CFG.botMode = "queue")
+            ? "Если идёт матч, остановка после его завершения." : "Считает время сеанса, кроме пауз."
+    else
+        finish := CFG.maxRounds > 0 ? "Таймер выключен. Лимит раундов: " CFG.maxRounds "."
+            : "Таймер выключен. Свой лимит задаётся в «Матчи и лимиты»."
     if ((CFG.stopAfterMin > 0 || CFG.maxRounds > 0) && CFG.stopAction != "none") {
         if CFG.dryRun
-            finish .= " В DryRun это действие не выполняется."
+            finish .= CFG.stopAction = "close_game" ? " DryRun не закроет игру." : " DryRun не переведёт ПК в сон."
         else
             finish .= CFG.stopAction = "close_game" ? " После автостопа — закрыть игру." : " После автостопа — перевести ПК в сон."
     }
@@ -13070,7 +13073,7 @@ PanelWindowStatus(window, action, now) {
         }
     }
     if window.focused {
-        hint := action.key = "start" ? "Можно начать. Кадр проверится после запуска." : "Используется активное окно игры."
+        hint := action.key = "start" ? "Можно начать. Кадр проверится после запуска." : "Окно игры найдено."
         return {title:name ": в фокусе", hint:hint, help:false}
     }
     if CFG.dryRun
@@ -13731,9 +13734,9 @@ SyncAfkFields() {
     if !UI.afkGui
         return
     try {
-        UI.edMatchMin.Value := CFG.matchMaxMin
+        UI.edMatchMin.Value := Format("{:g}", CFG.matchMaxMin)
         UI.edLobbySec.Value := CFG.lobbyDelaySec
-        UI.edStopMin.Value := CFG.stopAfterMin
+        UI.edStopMin.Value := Format("{:g}", CFG.stopAfterMin)
         UI.edMaxRounds.Value := CFG.maxRounds
         UI.edSquadGrace.Value := CFG.squadGraceSec
         UI.edMmRec.Value := CFG.mmRecoverSec
@@ -14081,7 +14084,7 @@ SetStopTimerPreset(mins, *) {
         return
     }
     if UI.afkGui
-        UI.edStopMin.Value := CFG.stopAfterMin
+        UI.edStopMin.Value := Format("{:g}", CFG.stopAfterMin)
     PanelSavePreference("afk", Map("stopAfterMin", CFG.stopAfterMin))
     UpdateTrayChecks()
     Log("[i] " (CFG.stopAfterMin > 0 ? "Таймер автостопа: " CFG.stopAfterMin " мин" : "Автостоп выключен"))

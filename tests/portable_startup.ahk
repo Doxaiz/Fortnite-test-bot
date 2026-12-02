@@ -167,16 +167,49 @@ CheckLoadedLegacyProfile(win, text, version, pid) {
     for selection in [stop, bg]
         PortableCheck(SendMessage(0x147, 0, 0, , "ahk_id " selection.hwnd) = selection.index, "список не отобразил значение старого профиля")
     ClickPortableButton(win, "Дополнительные настройки  ›")
+    WaitForPortableText(win, "Матчи и лимиты…", true)
     ClickPortableButton(win, "Матчи и лимиты…")
     dialog := WinWait("FORMA v" version " — дополнительные настройки ahk_pid " pid, , 4)
     PortableCheck(dialog, "не открылся диалог с точными лимитами")
-    for value in ["17.25", "37", "77.5", "13"]
-        WaitForPortableText("ahk_id " dialog, value, true)
-    PostMessage(0x10, 0, 0, , "ahk_id " dialog) ; WM_CLOSE: скрываем только дочерний диалог.
-    PortableCheck(WinWaitClose("ahk_id " dialog, , 4), "диалог не скрылся")
+    CheckPortableLimitFields(dialog)
+    PostMessage(0x10, 0, 0, , "ahk_id " dialog) ; WM_CLOSE: скрываем только отдельный диалог.
+    deadline := A_TickCount + 4000
+    while (DllCall("user32\IsWindowVisible", "Ptr", dialog, "Int") && A_TickCount < deadline)
+        Sleep(40)
+    PortableCheck(!DllCall("user32\IsWindowVisible", "Ptr", dialog, "Int"), "диалог не скрылся")
     ClickPortableButton(win, "Находки")
     WaitForPortableText(win, "Всего: 7", true)
     WaitForPortableText(win, "Старая находка FORMA (тест)")
+}
+
+CheckPortableLimitFields(dialog) {
+    deadline := A_TickCount + 4000
+    while (A_TickCount < deadline) {
+        numbers := [], allText := ""
+        for control in WinGetControlsHwnd("ahk_id " dialog) {
+            if (WinGetClass("ahk_id " control) != "Edit" || !DllCall("user32\IsWindowVisible", "Ptr", control, "Int"))
+                continue
+            text := ControlGetText(control)
+            allText .= "[" text "] "
+            if IsNumber(text)
+                numbers.Push(Number(text))
+        }
+        missing := 0
+        for expected in [17.25, 37, 77.5, 13] {
+            matched := false
+            for value in numbers {
+                if (value = expected) {
+                    matched := true
+                    break
+                }
+            }
+            missing += !matched
+        }
+        if !missing
+            return
+        Sleep(80)
+    }
+    throw Error("Старые лимиты не отображены: " allText)
 }
 
 WaitForPortableLog(path, marker, savedLog) {
