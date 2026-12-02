@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="912" height="604" viewBox="0 0 912 604" role="img" aria-labelledby="title desc">
+  <title id="title">Проверка запуска FORMA после пробного кадра</title>
+  <desc id="desc">Схема, не скриншот. После удачной пробы основная кнопка возвращает к сеансу без запуска. Сводка и инструменты открываются отдельно.</desc>
+  <style>
+    text { font-family: 'Segoe UI', 'DejaVu Sans', sans-serif; fill: #f1f4fb; }
+    .strong { font-weight: 700; }
+    .muted { fill: #aeb9cb; font-size: 12px; }
+    .accent { fill: #becfff; }
+  </style>
+  <rect width="912" height="604" rx="12" fill="#141820"/>
+  <path d="M12 0h144v604H12a12 12 0 0 1-12-12V12A12 12 0 0 1 12 0z" fill="#11151c"/>
+  <path d="M156 0v604M16 225h124M180 70h708M180 349h708" fill="none" stroke="#313b4c"/>
+  <text x="20" y="49" font-size="20" class="strong">FORMA</text>
+  <text x="27" y="114" font-size="14">Сеанс</text>
+  <text x="27" y="158" font-size="14">Настройки</text>
+  <rect x="12" y="180" width="132" height="35" rx="6" fill="#26344c" stroke="#313b4c"/>
+  <path d="M16 188v19" stroke="#becfff" stroke-width="3"/>
+  <text x="26" y="202" font-size="11" class="accent strong">Проверка запуска</text>
+  <text x="27" y="257" font-size="14">Журнал</text>
+  <text x="27" y="301" font-size="14">Находки</text>
+  <text x="20" y="526" class="muted">Старт / стоп: F8</text>
+  <text x="20" y="548" class="muted">Меню: F1</text>
+  <text x="180" y="52" font-size="27" class="strong">Проверка запуска</text>
+  <rect x="746" y="24" width="142" height="35" rx="6" fill="none" stroke="#ffb1b6"/>
+  <text x="817" y="46" text-anchor="middle" font-size="13" style="fill:#ffb1b6">Стоп · Esc</text>
+  <rect x="180" y="88" width="708" height="237" rx="12" fill="#1b222d" stroke="#313b4c"/>
+  <text x="200" y="130" font-size="20" class="strong">Пробный кадр получен</text>
+  <text x="200" y="166" class="muted">Захват сработал в пробе. В «Сеансе» можно начать DryRun;</text>
+  <text x="200" y="185" class="muted">распознавание и ввод ещё не проверены.</text>
+  <text x="200" y="230" class="muted">Окно Fortnite: найдено, 1440 × 1080 · вне фокуса   ·   DryRun включён</text>
+  <text x="200" y="247" class="muted">Проба в 12:42:33 · 27 мс</text>
+  <rect x="200" y="267" width="250" height="37" rx="6" fill="#4862cf"/>
+  <text x="325" y="291" text-anchor="middle" font-size="14" class="strong">Перейти к сеансу</text>
+  <text x="180" y="390" font-size="16" class="strong">Если нужны подробности</text>
+  <rect x="180" y="413" width="184" height="35" rx="6" fill="#252f3d" stroke="#313b4c"/>
+  <rect x="377" y="413" width="170" height="35" rx="6" fill="#252f3d" stroke="#313b4c"/>
+  <text x="272" y="435" text-anchor="middle" font-size="13" class="strong">Сводка запуска  ›</text>
+  <text x="462" y="435" text-anchor="middle" font-size="13" class="strong">Инструменты…</text>
+  <text x="180" y="480" class="muted">Сводка не содержит путей, заголовков окон и строк журнала.</text>
+</svg>

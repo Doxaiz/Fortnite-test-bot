@@ -3,10 +3,17 @@
 #Include ../fortnite_bot.ahk
 #SingleInstance Off
 
-; GUI integration only. No Init(), hotkeys or game ticks. Start/stop targets an isolated fixture with a delayed tick.
-if (A_Args.Length = 2 && A_Args[1] = "--window-fixture") {
+; GUI integration only. No Init(), hotkeys or game ticks. Explicit capture uses a synthetic window.
+if (A_Args.Length = 2 && (A_Args[1] = "--window-fixture" || A_Args[1] = "--capture-fixture")) {
     fixture := Gui("-DPIScale", A_Args[2])
-    fixture.Show("NA w480 h320")
+    if (A_Args[1] = "--capture-fixture") {
+        ; More than 24 distinct colors, so the production blank-frame filter accepts the fixture.
+        Loop 35 {
+            x := 6 + Mod(A_Index - 1, 7) * 66, y := 6 + ((A_Index - 1) // 7) * 61
+            fixture.AddText("x" x " y" y " w64 h59 +Background" Format("{:06X}", 0x284880 + A_Index * 0x030101), "")
+        }
+    }
+    fixture.Show("NA x14 y26 w480 h320")
     SetTimer(ExitApp, -20000)
     return
 }
@@ -53,12 +60,13 @@ RunPanelTests() {
         TestPanelWindows(folder)
         FileAppend("OK: TestPanelWindows`n", "*", "UTF-8-RAW")
         for test in [TestPanelNavigation, TestPanelJournal, TestPanelTheme, TestPanelSettings, TestPanelCoordinates
-            , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport, TestPanelFallback] {
+            , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport
+            , TestPanelStartupProbe, TestPanelFallback] {
             test()
             FileAppend("OK: " test.Name "`n", "*", "UTF-8-RAW")
         }
-        PanelCheck(!ST.running && !ST.held.Count && !UI.hkKeys.Length && !ST.captureSeq && !ST.hwnd
-            , "панель не запустила ввод, захват или рабочие таймеры")
+        PanelCheck(!ST.running && !ST.held.Count && !UI.hkKeys.Length && !ST.hwnd && ST.captureSeq = 1
+            , "только явная проба захватила кадр; ввод и рабочие таймеры не активировались")
     } catch as e {
         FileAppend("FAIL: " e.Message " (line " e.Line ")`n" e.Stack "`n", "**", "UTF-8-RAW")
         code := 1
@@ -249,7 +257,7 @@ TestPanelNavigation() {
     PanelCheck(UI.visible && p.view = "home" && p.heading.Value = "Сеанс" && PanelIsVisible(UI.ddMode), "главный экран сеанса")
     PanelCheck(UI.ddMode.Value = 2 && UI.cbDry.Value && CFG.teamSafe && InStr(p.startKey.Value, "F10")
         , "режим, проверка, защита команды и переназначенная клавиша из старого INI")
-    for control in [UI.logEdit, UI.findingsEdit, UI.btnCheck, p.coordPick, p.themeChoice, p.resetFinds, UI.btnBypass]
+    for control in [UI.logEdit, UI.findingsEdit, p.startupAction, p.coordPick, p.themeChoice, p.resetFinds, UI.btnBypass]
         PanelCheck(!PanelIsVisible(control), "на первом экране нет вторичных действий и настроек")
     PanelCheck(PanelIsVisible(UI.btnStart) && PanelIsVisible(UI.btnEmergency) && UI.btnStart.Text = "Жду окно Fortnite"
         && !UI.btnStart.Enabled && InStr(p.inputLabel.Value, "не отправляются"), "один следующий шаг и явный DryRun")
@@ -261,9 +269,10 @@ TestPanelNavigation() {
     CheckPanelPageBounds()
     ini := FileRead(CFG.iniFile), logBefore := FileExist(CFG.logFile) ? FileRead(CFG.logFile) : ""
     PanelClick(p.homeCheck)
-    PanelCheck(p.view = "startup" && PanelIsVisible(p.startupReport) && !PanelIsVisible(p.homeCheck)
-        && !ST.running && !ST.hwnd && !ST.captureSeq && !ST.held.Count && FileRead(CFG.iniFile) == ini
-        && (FileExist(CFG.logFile) ? FileRead(CFG.logFile) : "") == logBefore, "переход к сводке не запускает сеанс, ввод или захват")
+    PanelCheck(p.view = "startup" && PanelIsVisible(p.startupAction) && !PanelIsVisible(p.homeCheck)
+        && !PanelIsVisible(p.startupReport) && !p.startupAction.Enabled && !ST.running && !ST.hwnd && !ST.captureSeq
+        && !ST.held.Count && FileRead(CFG.iniFile) == ini && (FileExist(CFG.logFile) ? FileRead(CFG.logFile) : "") == logBefore
+        , "переход к проверке не раскрывает сводку и не запускает сеанс, ввод или захват")
     CheckPanelPageBounds()
     PanelSelectView("home")
     Log("пробная запись панели")
@@ -819,28 +828,117 @@ TestPanelStartupReport() {
     savedClipboard := ClipboardAll()
     try {
         PanelSelectView("startup")
+        controls := 0
+        for control in p.views["startup"] {
+            if (control.Type = "Button" && PanelIsVisible(control))
+                controls += 1
+        }
+        PanelCheck(controls = 3 && !PanelIsVisible(p.startupReport) && PanelIsVisible(UI.btnEmergency)
+            && DllCall("user32\GetMenuItemCount", "Ptr", p.toolsMenu.Handle, "Int") >= 8
+            , "только главный шаг, сводка и меню инструментов вместо ряда кнопок")
+        PanelClick(p.reportLink)
+        PanelCheck(p.view = "report" && p.backStartup.Focused && PanelIsVisible(p.startupReport)
+            && !PanelIsVisible(p.startupAction), "сводка открывается отдельно с явным возвратом")
+        CheckPanelPageBounds()
         report := p.startupReport.Value
         for expected in [FormaTitle(), "AHK · " (A_PtrSize*8) " бит", "DryRun: включён", "Окно Fortnite: не найдено"
-            , "run.log: найден", "forma.ini: найден", "аварийный Esc: нет"]
+            , "Пробный кадр: не проверялся", "run.log: найден", "forma.ini: найден", "аварийный Esc: нет"]
             PanelCheck(InStr(report, expected), "поле сводки: " expected)
-        PanelCheck(PanelIsVisible(p.startupReport) && (WinGetStyle("ahk_id " p.startupReport.Hwnd) & 0x800)
-            && !PanelIsVisible(UI.logEdit) && p.startupLog.Enabled, "сводка только для чтения, журнал доступен")
-        for control in [UI.btnCheck, p.savePair, UI.btnVision, UI.btnHud, p.moreTools, UI.btnEmergency]
-            PanelCheck(PanelIsVisible(control), "диагностика и аварийный стоп доступны в проверке запуска")
+        PanelCheck((WinGetStyle("ahk_id " p.startupReport.Hwnd) & 0x800) && !PanelIsVisible(UI.logEdit)
+            && PanelIsVisible(UI.btnEmergency), "сводка только для чтения; стоп не скрывается")
         for private in [logPath, CFG.iniFile, CFG.webhookUrl, "ПРИВАТНЫЙ_МАРКЕР_В_ЖУРНАЛЕ"]
             PanelCheck(!InStr(report, private), "сводка не захватывает пути, webhook или содержание журнала")
         PanelClick(UI.gui["StartupCopy"])
         PanelCheck(StrReplace(A_Clipboard, "`r") == StrReplace(report, "`r") && InStr(p.startupNote.Value, "скопирована")
             , "в буфере точно показанный текст")
         CFG.logFile := logPath ".missing"
-        PanelClick(UI.gui["StartupRefresh"])
-        PanelCheck(InStr(p.startupReport.Value, "run.log: не найден") && !p.startupLog.Enabled && !FileExist(CFG.logFile)
-            , "обновление указывает на отсутствие файла и не создаёт его")
+        UpdateUiStatus()
+        PanelCheck(InStr(p.startupReport.Value, "run.log: не найден") && !FileExist(CFG.logFile)
+            , "обновление сводки показывает отсутствие файла и не создаёт его")
+        PanelClick(p.backStartup)
+        PanelCheck(p.view = "startup" && !PanelIsVisible(p.startupReport), "возврат к основному шагу без захвата")
         PanelCheck(FileRead(logPath, "UTF-8") == beforeLog && FileRead(CFG.iniFile) == beforeIni
             && !ST.running && !ST.captureSeq && !ST.hwnd, "сводка не пишет настройки и не захватывает кадр")
     } finally {
         CFG.logFile := logPath, CFG.webhookUrl := webhook
         A_Clipboard := savedClipboard
+    }
+}
+
+TestPanelStartupProbe() {
+    global CFG, ST, UI
+    p := UI.panel, pid := 0, prevExe := CFG.winExe, epoch := ST.inputEpoch, cloud := ST.cloudTarget
+    slowMs := CFG.capSlowMs, slowN := ST.capSlowN, cooldown := ST.capNoPrintT
+    ini := FileRead(CFG.iniFile), log := FileRead(CFG.logFile, "UTF-8"), seq := ST.captureSeq
+    history := ST.capHistory, lastShot := ST.lastShot, pair := ST.dryPair, gen := ST.startGeneration
+    try {
+        PanelSelectView("startup")
+        PanelCheck(!p.startupAction.Enabled && p.startupTitle.Value = "Откройте Fortnite", "без окна показана следующая инструкция")
+        Run('"' A_AhkPath '" /ErrorStdOut=UTF-8 "' A_ScriptFullPath '" --capture-fixture "PRIVATE_FIXTURE_NAME"', , , &pid)
+        game := WinWait("ahk_class AutoHotkeyGUI ahk_pid " pid, , 5)
+        PanelCheck(game, "запущено тестовое окно для пробы кадра")
+        CFG.winExe := "ahk_id " game
+        p.windowAt := 0
+        UpdateUiStatus()
+        PanelCheck(p.startupAction.Enabled && p.startupAction.Text = "Проверить кадр" && !p.startupProbe
+            && ST.captureSeq = seq && InStr(p.startupContext.Value, "вне фокуса"), "появление окна не запускает захват")
+        window := PanelStartupWindow()
+        for kind in ["dark", "unavailable"] {
+            action := PanelStartupAdvice(window, {kind:kind})
+            PanelCheck(action.key = "probe" && action.text = "Повторить проверку" && InStr(action.hint, "Оконный без рамки")
+                , "пустой кадр даёт следующий шаг, а не готовность: " kind)
+        }
+        ST.running := true
+        UpdateUiStatus()
+        PanelCheck(p.startupAction.Text = "Перейти к сеансу" && InStr(p.startupHint.Value, "поставьте сеанс на паузу", "Locale")
+            , "рабочий сеанс предлагает паузу вместо параллельного захвата")
+        PanelClick(p.startupAction)
+        PanelCheck(p.view = "home" && ST.running && !ST.paused && ST.captureSeq = seq, "переход не ставит сеанс на паузу сам")
+        ST.running := false
+        PanelSelectView("startup")
+        CFG.winExe := prevExe
+        PanelClick(p.startupAction)
+        PanelCheck(ST.captureSeq = seq && !p.startupAction.Enabled && !p.startupProbe, "по устаревшему действию кадр не берётся")
+        CFG.winExe := "ahk_id " game
+        p.windowAt := 0
+        UpdateUiStatus()
+        ; Даже медленный PrintWindow не меняет выбор метода для рабочего цикла.
+        ST.capSlowN := 2, ST.capNoPrintT := 0, CFG.capSlowMs := 0
+        PanelClick(p.startupAction)
+        PanelCheck(p.startupProbe && p.startupProbe.kind = "ok" && ST.captureSeq = seq+1
+            && p.startupTitle.Value = "Пробный кадр получен" && p.startupAction.Text = "Перейти к сеансу"
+            && InStr(p.startupContext.Value, "Проба в"), "одна явная проба показывает результат прямо на странице: " p.startupTitle.Value)
+        PanelCheck(!WinActive("ahk_id " game) && ST.capSlowN = 2 && !ST.capNoPrintT && ST.capHistory = history
+            && ST.lastShot = lastShot && ST.dryPair = pair, "проба не активирует игру и не подменяет рабочие кадры или замеры")
+        PanelClick(p.reportLink)
+        report := p.startupReport.Value
+        PanelCheck(InStr(report, "Пробный кадр: получен") && !InStr(report, "PRIVATE_FIXTURE_NAME") && !InStr(report, game "|" pid)
+            , "сводка включает только статус и замер, без заголовка окна и идентификаторов")
+        PanelClick(p.backStartup)
+        PanelClick(p.startupAction)
+        PanelCheck(p.view = "home" && !ST.running && ST.startGeneration = gen && ST.captureSeq = seq+1
+            , "готовность возвращает к настройкам сеанса и не запускает его")
+        PanelSelectView("startup")
+        WinMinimize("ahk_id " game)
+        deadline := A_TickCount + 1000
+        while (WinGetMinMax("ahk_id " game) != -1 && A_TickCount < deadline)
+            Sleep(20)
+        UpdateUiStatus()
+        PanelCheck(!p.startupProbe && !p.startupAction.Enabled && p.startupTitle.Value = "Разверните окно игры"
+            , "сворачивание сбрасывает прошлый результат и не инициирует захват")
+        DllCall("user32\ShowWindow", "Ptr", game, "Int", 4) ; SW_SHOWNOACTIVATE
+        UpdateUiStatus()
+        PanelCheck(p.startupAction.Text = "Проверить кадр" && !p.startupProbe, "после разворачивания результат не считается свежим")
+        PanelCheck(!ST.hwnd && !ST.held.Count && ST.cloudTarget = cloud && ST.inputEpoch = epoch && ST.captureSeq = seq+1
+            && FileRead(CFG.iniFile) == ini && FileRead(CFG.logFile, "UTF-8") == log
+            , "проба не меняет профиль, журнал, цель цикла или ввод")
+    } finally {
+        ST.running := false
+        CFG.winExe := prevExe, CFG.capSlowMs := slowMs, ST.capSlowN := slowN, ST.capNoPrintT := cooldown
+        p.windowAt := 0
+        if pid
+            try ProcessClose(pid)
+        UpdateUiStatus()
     }
 }
 

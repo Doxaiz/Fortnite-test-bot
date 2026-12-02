@@ -2044,7 +2044,7 @@ CapturePercentileText(times) {
     return Format("median={:.2f} p95={:.2f} мс", median, sorted[Ceil(n * 0.95)])
 }
 
-CaptureClient(hwnd, &timing := 0) {
+CaptureClient(hwnd, &timing := 0, trackPreference := true) {
     global ST, CFG
     timing := {w:0, h:0, ms:0, outcome:"прервано", attempts:[]}
     ; Метки кадра относятся к началу первой попытки, включая возможный резерв.
@@ -2079,7 +2079,7 @@ CaptureClient(hwnd, &timing := 0) {
             TickCheck("после захвата кадра")
             current := CaptureAreaCurrent(hwnd, area)
             ; Долгий, но неверный кадр не считается успешным PrintWindow.
-            if (i = 1 && !viaDc)
+            if (trackPreference && i = 1 && !viaDc)
                 TrackPrimaryPrint(shot && current, timing.attempts[1].ms)
             if !current {
                 timing.outcome := "окно или клиентская область изменились"
@@ -12128,7 +12128,7 @@ PanelFillDc(dc, rect, color) {
     finally DllCall("gdi32\DeleteObject", "Ptr", brush)
 }
 
-PanelNavView(view) => view = "advanced" ? "settings" : view
+PanelNavView(view) => view = "advanced" ? "settings" : (view = "report" ? "startup" : view)
 
 PanelDrawButton(id, info, msg, hwnd) {
     global UI
@@ -12303,8 +12303,10 @@ PanelBackdrop() {
                 art.Card(x, 259, 216, 48, 6, c.well)
             art.Card(180, 361, 708, 207, 12, c.card, c.line)
         case "startup":
-            art.Card(180, 88, 708, 297, 12, c.card, c.line)
-            art.Card(180, 401, 708, 167, 12, c.card, c.line)
+            art.Card(180, 88, 708, 237, 12, c.card, c.line)
+            art.Rect(180, 349, 708, 1, c.line)
+        case "report":
+            art.Card(180, 132, 708, 419, 12, c.card, c.line)
         case "log", "finds":
             art.Card(180, 88, 708, 480, 12, c.card, c.line)
     }
@@ -12348,7 +12350,7 @@ PanelGo(view) {
                 control.Visible := false
         }
         p.view := view
-        if (view = "home")
+        if (view = "home" || (PanelNavView(view) = "startup" && PanelNavView(old) != "startup"))
             p.windowAt := 0
         PanelBackdrop()
         PanelPut(p.heading, p.titles[view])
@@ -12358,7 +12360,7 @@ PanelGo(view) {
         if (old != "")
             p.nav[PanelNavView(old)].Redraw()
         if UI.visible {
-            focus := view = "advanced" ? p.backSettings : nav
+            focus := view = "advanced" ? p.backSettings : (view = "report" ? p.backStartup : nav)
             focus.Focus()
         }
         nav.Redraw()
@@ -12369,8 +12371,8 @@ PanelGo(view) {
         RefreshPanelFindings(true)
     else if (view = "advanced")
         PanelUpdateCoords(true)
-    else if (view = "startup")
-        RefreshStartupReport()
+    else if (view = "report")
+        PanelPut(p.startupNote, "Без путей и содержимого журнала. Ничего не отправляется автоматически.")
     UpdateUiStatus()
 }
 
@@ -12720,43 +12722,195 @@ PanelBuildFinds() {
 PanelBuildStartup() {
     global UI
     p := UI.panel, p.buildView := "startup"
-    PanelText([198, 102, 672, 24], "Сводка без захвата и нажатий", 12, "bold")
-    p.startupReport := PanelAdd("Edit", [198, 134, 672, 173], "", 10, "norm", "ink", "well", "ReadOnly VScroll -E0x200 vStartupReport")
-    PanelButton([198, 321, 107, 31], "Обновить", RefreshStartupReport, , , , 9, "StartupRefresh")
-    PanelButton([315, 321, 130, 31], "Скопировать", CopyStartupReport, , , , 9, "StartupCopy")
-    p.startupLog := PanelButton([455, 321, 128, 31], "Найти run.log", OnOpenFolder, , , , 9)
-    p.startupNote := PanelText([198, 359, 672, 18], "", 9, "norm", "muted")
+    p.startupTitle := PanelText([200, 107, 668, 31], "", 15, "bold")
+    p.startupHint := PanelText([200, 151, 668, 45], "", 10, "norm", "muted")
+    p.startupContext := PanelText([200, 216, 668, 38], "", 9, "norm", "muted")
+    p.startupAction := PanelButton([200, 267, 250, 37], "Жду окно Fortnite", OnPanelStartupAction, "primary", , , 11, "StartupAction")
 
-    PanelText([198, 415, 672, 24], "Проверка захвата", 12, "bold")
-    PanelText([198, 444, 672, 21], "Эти инструменты работают с кадрами окна. Ничего не отправляется.", 9, "norm", "muted")
-    UI.btnCheck := PanelButton([198, 474, 167, 32], "Проверить окно", OnCheckCapture, "primary")
-    PanelButton([375, 474, 155, 32], "Кадр и отчёт", OnSaveCalibration)
-    p.savePair := PanelButton([540, 474, 152, 32], "Пара DryRun", OnSaveDryPair)
-    UI.btnVision := PanelButton([198, 516, 167, 32], "Окно «Зрение»", ToggleVision, , , , 9)
-    UI.btnHud := PanelButton([375, 516, 155, 32], "Мини-HUD", ToggleMiniHud, , , , 9)
+    PanelText([180, 372, 708, 24], "Если нужны подробности", 12, "bold", "ink", "canvas")
+    p.reportLink := PanelButton([180, 413, 184, 35], "Сводка запуска  ›", PanelGo.Bind("report"), , "canvas", , , "StartupShowReport")
+    p.moreTools := PanelButton([377, 413, 170, 35], "Инструменты…", PanelShowTools, , "canvas")
+    PanelText([180, 465, 708, 37], "Сводка не содержит путей, заголовков окон и строк журнала.", 9, "norm", "muted", "canvas")
+
+    p.probeAgain := "Повторить пробный кадр", p.findLog := "Найти run.log"
     p.toolsMenu := Menu()
+    p.toolsMenu.Add(p.probeAgain, (*) => OnPanelStartupAction(true))
+    p.toolsMenu.Add("Полная проверка окна", PanelFullCaptureCheck)
+    p.toolsMenu.Add()
+    p.toolsMenu.Add("Кадр и отчёт…", OnSaveCalibration)
+    p.toolsMenu.Add("Пара DryRun…", OnSaveDryPair)
     p.toolsMenu.Add("Проверить HUD", (*) => OnCalibrate())
+    p.toolsMenu.Add("Окно «Зрение»", ToggleVision)
+    p.toolsMenu.Add("Мини-HUD", ToggleMiniHud)
+    p.toolsMenu.Add()
+    p.toolsMenu.Add(p.findLog, OnOpenFolder)
     p.toolsMenu.Add("Подробности сеанса", ShowPanelStatus)
     p.toolsMenu.Add("Справка", (*) => OnShowHelp())
-    p.moreTools := PanelButton([540, 516, 152, 32], "Ещё инструменты…", PanelShowTools, , , , 9)
+
+    p.buildView := "report"
+    p.backStartup := PanelButton([180, 88, 153, 31], "‹  К проверке", PanelGo.Bind("startup"), , "canvas")
+    PanelText([200, 149, 668, 24], "Состояние обновляется автоматически", 11, "bold")
+    p.startupReport := PanelAdd("Edit", [200, 184, 668, 260], "", 10, "norm", "ink", "well", "ReadOnly VScroll -E0x200 vStartupReport")
+    PanelButton([200, 459, 180, 34], "Скопировать сводку", CopyStartupReport, "primary", , , 10, "StartupCopy")
+    p.startupNote := PanelText([200, 506, 668, 30], "", 9, "norm", "muted")
 }
 
 PanelShowTools(*) {
-    global UI
+    global CFG, UI
     p := UI.panel
+    if (p.startupShown && p.startupShown.action.retry)
+        p.toolsMenu.Enable(p.probeAgain)
+    else
+        p.toolsMenu.Disable(p.probeAgain)
+    if FileExist(CFG.logFile)
+        p.toolsMenu.Enable(p.findLog)
+    else
+        p.toolsMenu.Disable(p.findLog)
     WinGetPos(&x, &y, , &h, "ahk_id " p.moreTools.Hwnd)
     CoordMode("Menu", "Screen")
     p.toolsMenu.Show(x, y + h)
 }
 
-BuildStartupReport() {
+PanelFullCaptureCheck(*) {
+    global ST
+    previous := ST.tickCheckMuted
+    ST.tickCheckMuted := true
+    try OnCheckCapture()
+    finally ST.tickCheckMuted := previous
+}
+
+PanelStartupWindow(force := false) {
+    global ST
+    window := PanelReadWindow(force)
+    window.area := window.hwnd && !window.minimized ? GetClientArea(window.hwnd, true) : 0
+    window.hung := window.area && DllCall("user32\IsHungAppWindow", "Ptr", window.hwnd, "Int")
+    window.scope := ""
+    if (area := window.area) {
+        DllCall("user32\GetWindowThreadProcessId", "Ptr", window.hwnd, "UInt*", &pid := 0, "UInt")
+        if pid
+            window.scope := window.hwnd "|" pid "|" area.x "|" area.y "|" area.w "|" area.h
+                . "|" ST.startGeneration "|" ST.running "|" ST.paused
+    }
+    return window
+}
+
+PanelStartupResult(window) {
+    global UI
+    p := UI.panel, probe := p.startupProbe
+    ; Старый результат нельзя применять к другой цели, размеру или сеансу.
+    if (probe && (window.scope = "" || probe.scope != window.scope || window.focused != probe.focused))
+        p.startupProbe := 0
+    return p.startupProbe
+}
+
+PanelStartupAdvice(window, probe, testing := false) {
+    global CFG, ST
+    if testing
+        return {key:"", text:"Проверяю…", title:"Проверяю кадр", hint:"Пробный захват не активирует окно и не отправляет ввод.", retry:false}
+    if !window.hwnd
+        return {key:"", text:"Жду окно Fortnite", title:"Откройте Fortnite", hint:"Нужно окно самой игры. Epic Games Launcher не подходит.", retry:false}
+    if window.minimized
+        return {key:"", text:"Жду окно Fortnite", title:"Разверните окно игры", hint:"Свёрнутое окно нельзя проверить. Переключаться в игру для захвата не обязательно.", retry:false}
+    if (ST.mouseCalActive || ST.stopActionKind != "" || (ST.running && !ST.paused))
+        return {key:"home", text:"Перейти к сеансу", title:"Пробный захват недоступен", retry:false
+            , hint:ST.stopActionKind != "" ? "Сначала отмените отложенное действие автостопа на странице «Сеанс»."
+                : (ST.mouseCalActive ? "Дождитесь окончания теста мыши или отмените его." : "Поставьте сеанс на паузу, чтобы проверить один кадр отдельно от цикла.")}
+    if (ST.startWorkers || ST.stopWorkers || ST.mouseCalWorkers || ST.tickLiveCount || ST.inputReleasesLive || ST.inputDownsLive)
+        return {key:"", text:"Жду завершения…", title:"Сеанс ещё занят", hint:"Проверка станет доступна, когда текущее действие завершится.", retry:false}
+    if (!window.scope || !CaptureDibSizeOk(window.area.w, window.area.h))
+        return {key:"", text:"Жду изображение", title:"Размер окна недоступен", hint:"Дождитесь загрузки Fortnite. Если это не помогает, измените оконный режим игры.", retry:false}
+    if window.hung
+        return {key:"", text:"Жду ответ игры", title:"Fortnite не отвечает", hint:"Дождитесь окончания загрузки. Проверка станет доступна, когда окно снова ответит.", retry:false}
+    if !probe
+        return {key:"probe", text:"Проверить кадр", title:"Окно Fortnite найдено"
+            , hint:"Получим один пробный кадр. Проверка не запускает сеанс, не сохраняет снимок и не проверяет ввод.", retry:false}
+    if (probe.kind = "ok")
+        return {key:"home", text:"Перейти к сеансу", title:"Пробный кадр получен", retry:true
+            , hint:CFG.dryRun ? "Захват сработал в пробе. В «Сеансе» можно начать DryRun; распознавание и ввод ещё не проверены."
+                : "Захват сработал в пробе. В «Сеансе» включите DryRun, если хотите продолжить без ввода."}
+    return {key:"probe", text:"Повторить проверку", title:probe.kind = "dark" ? "Кадр почти чёрный" : "Кадр не получен", retry:false
+        , hint:"Дождитесь изображения в игре или включите «Оконный без рамки». Затем повторите проверку."}
+}
+
+PanelUpdateStartup() {
+    global CFG, UI
+    p := UI.panel, window := PanelStartupWindow(), probe := PanelStartupResult(window)
+    if (p.view = "report") {
+        PanelPut(p.startupReport, BuildStartupReport(window, probe))
+        return
+    }
+    action := PanelStartupAdvice(window, probe, p.startupTesting)
+    p.startupShown := {action:action, scope:window.scope}
+    PanelPut(p.startupTitle, action.title)
+    PanelPut(p.startupHint, action.hint)
+    context := StartupWindowText(window) "   ·   DryRun " (CFG.dryRun ? "включён" : "выключен")
+    if probe
+        context .= "`n" StartupProbeDetails(probe)
+    PanelPut(p.startupContext, context)
+    if (p.startupAction.Text != action.text)
+        p.startupAction.Text := action.text
+    p.startupAction.Enabled := action.key != ""
+}
+
+OnPanelStartupAction(retry := false) {
+    global UI
+    p := UI.panel
+    if (!p || p.view != "startup" || !UI.visible || !p.startupShown || p.startupTesting)
+        return
+    shown := p.startupShown, window := PanelStartupWindow(true), probe := PanelStartupResult(window)
+    action := PanelStartupAdvice(window, probe)
+    if (shown.action.key != action.key || shown.action.text != action.text || shown.scope != window.scope)
+        return
+    if (action.key = "probe" || (retry && action.retry && shown.action.retry))
+        PanelProbeCapture(window)
+    else if (!retry && action.key = "home")
+        PanelGo("home")
+}
+
+PanelProbeCapture(window) {
+    global UI
+    p := UI.panel, p.startupTesting := true, p.startupProbe := 0
+    try {
+        PanelUpdateStartup()
+        current := PanelStartupWindow(true)
+        if (current.scope != window.scope || current.focused != window.focused || PanelStartupAdvice(current, 0).key != "probe")
+            return
+        ; Как F7, но одна проба без анализа HUD, журналирования и адаптации рабочего захвата.
+        shot := 0, timing := 0, kind := "unavailable"
+        try {
+            shot := CaptureClient(window.hwnd, &timing, false)
+            if shot
+                kind := FrameNonBlackPct(shot) < 3 ? "dark" : "ok"
+        }
+        current := PanelStartupWindow(true)
+        if (current.scope = window.scope && current.focused = window.focused && PanelStartupAdvice(current, 0).key = "probe") {
+            p.startupProbe := {scope:window.scope, focused:window.focused, kind:kind
+                , time:FormatTime(, "HH:mm:ss"), ms:timing ? Round(timing.ms) : -1}
+        }
+    } finally p.startupTesting := false
+}
+
+StartupWindowText(window) {
+    if !window.hwnd
+        return "Окно Fortnite: не найдено"
+    if window.minimized
+        text := "свёрнуто"
+    else {
+        area := window.HasOwnProp("area") ? window.area : GetClientArea(window.hwnd)
+        text := "найдено" (area ? ", " area.w " × " area.h : "") (window.focused ? " · в фокусе" : " · вне фокуса")
+    }
+    return "Окно Fortnite: " text (window.cloud != "" ? " · " window.cloud : "")
+}
+
+StartupProbeDetails(probe) {
+    return "Проба в " probe.time (probe.ms >= 0 ? " · " probe.ms " мс" : "")
+}
+
+BuildStartupReport(window := 0, probe := 0) {
     global CFG, ST, UI
-    window := PanelWindowSnapshot(FindGameWindowCandidate())
-    area := window.hwnd && !window.minimized ? GetClientArea(window.hwnd) : 0
-    game := !window.hwnd ? "не найдено" : (window.minimized ? "свёрнуто"
-        : "найдено" (area ? ", " area.w " × " area.h : "") (window.focused ? " · в фокусе" : " · вне фокуса"))
-    if (window.cloud != "")
-        game .= " · " window.cloud
+    if !window
+        window := PanelWindowSnapshot(FindGameWindowCandidate())
+    result := !probe ? "не проверялся" : (probe.kind = "ok" ? "получен" : (probe.kind = "dark" ? "почти чёрный" : "не получен"))
     registered := UI.hkKeys.Length
     escapeBound := UI.HasOwnProp("hkReport") && UI.hkReport.Has("~ESC")
     return FormaTitle() " · " (A_IsCompiled ? "EXE" : "AHK") " · " (8 * A_PtrSize) " бит`n"
@@ -12766,26 +12920,21 @@ BuildStartupReport() {
         . "Пиксельные сканы: " PixelBackendName() "`n"
         . "Боевой скан: " PixelCombatBackendName() "`n"
         . "Сеанс: " PanelBadge() "`n"
-        . "Окно Fortnite: " game "`n"
+        . StartupWindowText(window) "`n"
+        . "Пробный кадр: " result (probe ? " · " StartupProbeDetails(probe) : "") "`n"
         . "Горячие клавиши: " registered " зарегистрировано · аварийный Esc: " (escapeBound ? "да" : "нет") "`n"
         . "run.log: " (FileExist(CFG.logFile) ? "найден" : "не найден") "`n"
         . "forma.ini: " (FileExist(IniPath()) ? "найден" : "пока не создан")
 }
 
-RefreshStartupReport(*) {
-    global CFG, UI
-    p := UI.panel
-    p.startupReport.Value := BuildStartupReport()
-    p.startupLog.Enabled := !!FileExist(CFG.logFile)
-    PanelPut(p.startupNote, "Текст можно скопировать. Ничего не отправляется автоматически.")
-}
-
 CopyStartupReport(*) {
     global UI
     p := UI.panel
+    if (!p || p.view != "report")
+        return
     try {
         A_Clipboard := p.startupReport.Value
-        PanelPut(p.startupNote, "Сводка скопирована в буфер обмена.")
+        PanelPut(p.startupNote, "Сводка скопирована. Ничего не отправлено.")
     } catch {
         PanelPut(p.startupNote, "Не удалось скопировать. Выделите текст сводки и нажмите Ctrl+C.")
     }
@@ -12799,12 +12948,13 @@ BuildGui() {
     UI.gui := g, UI.visible := false, UI.status := 0
     UI.mainSize := "w" Round(w * scale) " h" Round(h * scale)
     p := {gui:g, w:w, h:h, scale:scale, colors:PanelPalette(CFG.panelTheme), view:"", buildView:"", token:0, gdiModule:0
-        , views:Map("home", [], "log", [], "settings", [], "advanced", [], "finds", [], "startup", [])
+        , views:Map("home", [], "log", [], "settings", [], "advanced", [], "finds", [], "startup", [], "report", [])
         , titles:Map("home", "Сеанс", "log", "Журнал", "settings", "Настройки", "advanced", "Дополнительно"
-            , "finds", "Находки", "startup", "Проверка запуска")
+            , "finds", "Находки", "startup", "Проверка запуска", "report", "Сводка запуска")
         , nav:Map(), paint:[], buttons:Map(), values:Map(), coordValues:[], stopValues:[], stopLoaded:-1
         , coordChoice:0, preview:0, customSize:0, themeWarning:"", settingsWarning:""
         , windowAt:0, windowTarget:0, actionKey:"", actionHwnd:0, actionGeneration:0
+        , startupShown:0, startupProbe:0, startupTesting:false
         , logDirty:false, logSnapshot:0, logText:""
         , findingsButtons:Map(), findingsFilter:"all", findingsKey:"", findingsRows:[], findingsCounts:Map(), findingsError:false}
     UI.panel := p
@@ -13232,6 +13382,8 @@ UpdateUiStatus() {
             RefreshPanelFindings()
         case "settings":
             PanelRefreshSettings()
+        case "startup", "report":
+            PanelUpdateStartup()
     }
 }
 
@@ -13988,7 +14140,7 @@ OnShowHelp() {
     global CFG
     msg := "1. Откройте Fortnite в оконном режиме без рамки. Окно лаунчера не подходит."
         . "`n2. В разделе «Сеанс» выберите режим и оставьте «Проверка без ввода (DryRun)»."
-        . "`n3. В разделе «Проверка запуска» проверьте окно и кадр. Затем нажмите «Начать проверку»."
+        . "`n3. В «Проверке запуска» нажмите «Проверить кадр», затем вернитесь в «Сеанс»."
         . "`n`nДля обычного ввода вернитесь в окно игры. Фоновые клавиши не дают управление мышью."
         . "`nВвод вне фокуса, автостоп и тема — в «Настройках». Остальные параметры — в «Дополнительных настройках»."
         . "`nЖурнал и находки открываются отдельно; данные хранятся рядом с FORMA."
@@ -14753,8 +14905,6 @@ ShowGui() {
             RefreshLog()
             if (UI.panel && UI.panel.view = "finds")
                 RefreshPanelFindings(true)
-            else if (UI.panel && UI.panel.view = "startup")
-                RefreshStartupReport()
         } else {
             UI.gui.Show()
         }
@@ -15269,20 +15419,7 @@ OnCheckCapture(*) {
         Flash(iconic ? "Игра свёрнута — разверните окно" : "Захват не удался", 4000)
         return
     }
-    step := 24, total := 0, nonBlack := 0
-    y := 0
-    while (y < shot.h) {
-        x := 0
-        while (x < shot.w) {
-            o := y * shot.stride + x * 4
-            if (NumGet(shot.buf, o, "UChar") + NumGet(shot.buf, o + 1, "UChar") + NumGet(shot.buf, o + 2, "UChar") > 8)
-                nonBlack += 1
-            total += 1
-            x += step
-        }
-        y += step
-    }
-    pct := total ? Round(nonBlack / total * 100, 1) : 0
+    pct := FrameNonBlackPct(shot)
     dens := Round(EdgeDensity(shot), 3)
     slots := Round(BrightRatio(shot, CFG.regSlots, 170), 3)
     Log("  кадр " shot.w "x" shot.h " @ экран (" shot.x ", " shot.y ") · непустых " pct "% · края " dens " · слоты " slots)
@@ -15416,6 +15553,23 @@ OnCheckCapture(*) {
         Flash("Захват ок, но игра НЕ в фокусе —`nбот не нажимает клавиши. Кликните в игру.", 5000)
     else
         Flash("Всё в порядке: захват " pct "% · окно активно · сцена " StateRu(ST.state), 4000)
+}
+
+FrameNonBlackPct(shot) {
+    step := 24, total := 0, nonBlack := 0
+    y := 0
+    while (y < shot.h) {
+        x := 0
+        while (x < shot.w) {
+            o := y * shot.stride + x * 4
+            if (NumGet(shot.buf, o, "UChar") + NumGet(shot.buf, o + 1, "UChar") + NumGet(shot.buf, o + 2, "UChar") > 8)
+                nonBlack += 1
+            total += 1
+            x += step
+        }
+        y += step
+    }
+    return total ? Round(nonBlack / total * 100, 1) : 0
 }
 
 Flag(v) {

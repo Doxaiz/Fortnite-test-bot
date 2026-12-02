@@ -82,8 +82,11 @@ TestPortableExe(source, scenario, dll) {
         PortableCheck(IniRead(ini, "ui", "theme", "") = "light", "EXE не сохранил тему рядом с собой")
 
         ClickPortableButton(win, "Проверка запуска")
+        WaitForPortableText(win, "Если нужны подробности", true)
+        ClickPortableButton(win, "Сводка запуска  ›")
         report := WaitForPortableText(win, "Окно Fortnite:")
-        for required in ["EXE · 64 бит", "DryRun: включён", "Сеанс: СТОП", "аварийный Esc: да", "run.log: найден", "forma.ini: найден"]
+        for required in ["EXE · 64 бит", "DryRun: включён", "Сеанс: СТОП", "Пробный кадр: не проверялся"
+            , "аварийный Esc: да", "run.log: найден", "forma.ini: найден"]
             PortableCheck(InStr(report, required), "Нет значения в сводке запуска: " required)
         if legacy
             PortableCheck(InStr(report, "Режим: AFK-очередь"), "Не загружен прежний режим в сводку")
