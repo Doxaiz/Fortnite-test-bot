@@ -11209,7 +11209,7 @@ TickBody(profile) {
             took := Round((A_TickCount - ST.focusLostAt) / 1000)
             LogThrottledKey("[focus]", "[!] Окно игры НЕ в фокусе " took
                 . " с — клавиши не отправляю. Вернитесь в игру."
-                . " Настройки → «Клавиши без фокуса» разрешают только фоновую клавиатуру.")
+                . " В настройках можно выбрать, что делать без фокуса.")
             Toast("Окно игры не в фокусе", "переключитесь на Fortnite для ввода", 2500)
             if !bgWatch {
                 UpdateStatus()
@@ -12131,7 +12131,7 @@ PanelFillDc(dc, rect, color) {
 PanelNavView(view) => view = "advanced" ? "settings" : view
 
 PanelDrawButton(id, info, msg, hwnd) {
-    global UI, CFG
+    global UI
     p := UI.panel
     if (!p || hwnd != p.gui.Hwnd || !info)
         return
@@ -12142,11 +12142,10 @@ PanelDrawButton(id, info, msg, hwnd) {
         return
     dc := NumGet(info, offset + A_PtrSize, "Ptr"), rect := info + offset + 2 * A_PtrSize
     state := NumGet(info, 16, "UInt"), c := p.colors, kind := data.style
-    picked := (kind = "nav" && PanelNavView(p.view) = data.key) || (kind = "theme" && CFG.panelTheme = data.key)
-        || (kind = "filter" && p.findingsFilter = data.key)
+    picked := (kind = "nav" && PanelNavView(p.view) = data.key) || (kind = "filter" && p.findingsFilter = data.key)
     disabled := state & 0x4, pressed := state & 0x1, focus := state & 0x10
     base := c.%data.surface%, fill := c.chip, border := c.line, color := c.ink
-    if (kind = "nav" || kind = "theme") {
+    if (kind = "nav") {
         fill := base, border := base, color := c.muted
         if picked
             fill := c.mark, border := c.line, color := c.accent
@@ -12290,14 +12289,14 @@ PanelBackdrop() {
     art.Rect(180, 70, 708, 1, c.line)
     switch p.view {
         case "home":
-            art.Card(180, 88, 708, 90, 12, c.card, c.line)
-            art.Card(180, 194, 708, 237, 12, c.card, c.line)
-            art.Rect(180, 442, 708, 1, c.line)
+            art.Card(180, 88, 708, 160, 12, c.card, c.line)
+            art.Card(180, 264, 708, 132, 12, c.card, c.line)
+            art.Rect(556, 284, 1, 92, c.line)
+            art.Rect(180, 415, 708, 1, c.line)
         case "settings":
-            art.Card(180, 90, 346, 444, 12, c.card, c.line)
-            art.Card(542, 90, 346, 444, 12, c.card, c.line)
-            art.Rect(198, 275, 310, 1, c.line)
-            art.Rect(198, 403, 310, 1, c.line)
+            art.Card(180, 89, 708, 315, 12, c.card, c.line)
+            art.Rect(200, 192, 668, 1, c.line)
+            art.Rect(200, 291, 668, 1, c.line)
         case "advanced":
             art.Card(180, 131, 708, 214, 12, c.card, c.line)
             for x in [198, 426, 654]
@@ -12400,7 +12399,7 @@ OnPanelThemeChange(theme, *) {
     p.themeWarning := ""
     try IniWrite(theme, IniPath(), "ui", "theme")
     catch
-        p.themeWarning := "Тема применена, но не записалась в forma.ini. Попробуйте выбрать её ещё раз."
+        p.themeWarning := "Тема применена, но не записалась в forma.ini. Проверьте доступ к файлу."
 }
 
 PanelFindingKind(line) {
@@ -12487,7 +12486,7 @@ RefreshPanelFindings(force := false) {
         return
     PanelPut(UI.findingsSession, "За сеанс: " ST.tokensFound)
     PanelPut(UI.findingsTotal, "Всего: " CFG.totalTokens)
-    p.resetFinds.Enabled := PanelCanEditTimers() && (ST.tokensFound || CFG.totalTokens)
+    p.resetFinds.Enabled := PanelCanEditSetup() && (ST.tokensFound || CFG.totalTokens)
     if PanelLoadFindings(force)
         PanelRenderFindings()
 }
@@ -12545,63 +12544,71 @@ PanelBuildSidebar() {
 PanelBuildHome() {
     global UI
     p := UI.panel, p.buildView := "home"
-    p.windowTitle := PanelText([200, 106, 494, 24], "", 13, "bold")
-    p.windowHint := PanelText([200, 137, 493, 34], "", 10, "norm", "muted")
-    p.homeCheck := PanelButton([710, 111, 160, 36], "Открыть проверку", PanelGo.Bind("startup"), , , , 10)
+    p.windowTitle := PanelText([200, 105, 668, 27], "", 14, "bold")
+    p.windowHint := PanelText([200, 140, 668, 38], "", 10, "norm", "muted")
+    UI.btnStart := PanelButton([200, 192, 250, 37], "Жду окно Fortnite", OnPanelSessionAction, "primary", , , 11)
+    p.homeCheck := PanelButton([687, 192, 181, 37], "Проверка окна  ›", PanelGo.Bind("startup"))
+    UI.btnBypass := PanelButton([687, 192, 181, 37], "Пропустить матч", RequestBypassMatch)
 
-    PanelText([200, 209, 431, 23], "Режим работы", 11, "bold")
-    UI.ddMode := PanelCombo([200, 237, 360, 26]
-        , ["Авто-игра (Zero Build)", "AFK-очередь (цикл матчей)", "Только Анти-АФК (движение)", "AFK XP (LEGO / Creative)"])
-    UI.ddMode.OnEvent("Change", PanelInvoke.Bind(OnBotModeChange))
-    p.modeHint := PanelText([200, 274, 670, 30], "", 10, "norm", "muted")
-    UI.cbDry := PanelAdd("CheckBox", [200, 309, 528, 27], "Только проверка (DryRun)", 11, "bold")
-    UI.cbDry.OnEvent("Click", PanelInvoke.Bind(OnModeOptionsChange))
-    p.inputLabel := PanelText([220, 341, 650, 20], "", 10, "norm", "muted")
-    UI.btnStart := PanelButton([200, 378, 212, 37], "Начать проверку", OnPanelSessionAction, "primary", , , 11)
-    UI.btnBypass := PanelButton([703, 378, 167, 37], "Пропустить матч", RequestBypassMatch)
+    PanelText([200, 281, 335, 20], "Режим работы", 10, "bold")
+    UI.ddMode := PanelCombo([200, 307, 335, 26]
+        , [ModeRu("auto"), ModeRu("queue"), ModeRu("antiafk"), ModeRu("xp")])
+    UI.ddMode.OnEvent("Change", OnBotModeChange)
+    p.modeName := PanelText([200, 307, 335, 26], "", 11, "bold")
+    p.modeHint := PanelText([200, 343, 335, 42], "", 9, "norm", "muted")
+    UI.cbDry := PanelAdd("CheckBox", [577, 305, 290, 29], "Проверка без ввода (DryRun)", 11, "bold")
+    UI.cbDry.OnEvent("Click", OnPanelDryChange)
+    p.inputLabel := PanelText([597, 343, 271, 42], "", 9, "norm", "muted")
 
-    p.scene := PanelText([180, 455, 708, 25], "", 13, "bold", "ink", "canvas")
-    p.action := PanelText([180, 486, 708, 36], "", 10, "norm", "muted", "canvas", "0xC000")
-    p.stats := PanelText([180, 526, 708, 20], "", 10, "norm", "muted", "canvas")
-    p.timeLimits := PanelText([180, 549, 708, 20], "", 9, "norm", "muted", "canvas")
+    p.scene := PanelText([180, 429, 708, 25], "", 13, "bold", "ink", "canvas")
+    p.action := PanelText([180, 460, 708, 36], "", 10, "norm", "muted", "canvas", "0xC000")
+    p.stats := PanelText([180, 499, 708, 20], "", 10, "norm", "muted", "canvas")
+    p.timeLimits := PanelText([180, 522, 708, 20], "", 9, "norm", "muted", "canvas")
+}
+
+PanelBackgroundOptions() {
+    static choices := [
+        {label:"Пауза ввода (рекомендуется)", hint:"Действия ждут фокуса Fortnite."},
+        {label:"Только клавиши", hint:"Клавиши могут работать в фоне. Для мыши переключитесь в игру."},
+        {label:"Только клики меню", hint:"Для клика в меню FORMA кратко активирует игру. Для мыши в матче вернитесь в игру."},
+        {label:"Клавиши и клики меню", hint:"Клавиши могут работать в фоне. Для клика в меню FORMA кратко активирует игру."}]
+    return choices
+}
+
+PanelBackgroundChoice() {
+    global CFG
+    return 1 + (CFG.bgMode ? 1 : 0) + (CFG.smartRestore ? 2 : 0)
+}
+
+StopTimerPresets() {
+    static choices := [[0, "Без автостопа"], [30, "30 минут"], [60, "1 час"], [120, "2 часа"], [240, "4 часа"], [480, "8 часов"]]
+    return choices
 }
 
 PanelBuildSettings() {
     global UI
     p := UI.panel, p.buildView := "settings"
-    PanelText([198, 109, 310, 26], "Управление окном", 13, "bold")
-    UI.cbBg := PanelAdd("CheckBox", [198, 141, 310, 25], "Клавиши без фокуса", 10)
-    PanelText([218, 170, 288, 32], "Отправляет клавиши в окно игры, но не управляет мышью.", 9, "norm", "muted")
-    UI.cbSmart := PanelAdd("CheckBox", [198, 204, 310, 25], "Переключать окно для меню", 10)
-    PanelText([218, 233, 288, 35], "«Умный фон»: на время клика меню активирует игру и возвращает фокус.", 9, "norm", "muted")
-    PanelText([198, 289, 310, 25], "Игра в отряде", 13, "bold")
-    UI.cbTeam := PanelAdd("CheckBox", [198, 321, 310, 25], "Бой вручную", 10)
-    UI.cbSquad := PanelAdd("CheckBox", [198, 357, 310, 25], "Выходить, если отряд пуст", 10)
-    for control in [UI.cbSmart, UI.cbBg, UI.cbSquad]
-        control.OnEvent("Click", PanelInvoke.Bind(OnModeOptionsChange))
-    UI.cbTeam.OnEvent("Click", PanelInvoke.Bind(OnTeamModeChange))
+    PanelText([200, 112, 310, 24], "Когда игра не в фокусе", 12, "bold")
+    choices := []
+    for option in PanelBackgroundOptions()
+        choices.Push(option.label)
+    p.backgroundChoice := PanelCombo([561, 110, 307, 26], choices)
+    p.backgroundChoice.OnEvent("Change", PanelInvoke.Bind(OnPanelBackgroundChange))
+    p.backgroundHint := PanelText([200, 148, 668, 31], "", 10, "norm", "muted")
 
-    PanelText([198, 417, 310, 24], "Тема", 12, "bold")
-    for i, item in [["dark", "Тёмная"], ["gray", "Серая"], ["light", "Светлая"]]
-        p.themes[item[1]] := PanelButton([198 + (i - 1) * 106, 450, 99, 34], item[2]
-            , OnPanelThemeChange.Bind(item[1]), "theme", "card", item[1])
-    PanelText([198, 493, 310, 17], "Тема и переключатели применяются сразу.", 9, "norm", "muted")
+    PanelText([200, 211, 310, 24], "Автостоп", 12, "bold")
+    p.stopChoice := PanelCombo([561, 209, 307, 26], ["Без автостопа"])
+    p.stopChoice.OnEvent("Change", PanelInvoke.Bind(OnPanelStopChoice))
+    p.autoStopHint := PanelText([200, 247, 668, 32], "", 10, "norm", "muted")
 
-    PanelText([560, 109, 310, 26], "Лимиты сеанса", 13, "bold")
-    ; Те же пределы и единицы, что в диалоге AFK. Только одно поле на настройку.
-    for i, spec in [["matchMaxMin", "Лимит матча, мин",       180, false, "edMatchMin", "0–180 · 0 = до конца матча"]
-        , ["lobbyDelaySec", "Пауза в лобби, с",           600, true,  "edLobbySec", "0–600 · 0 = без ожидания"]
-        , ["stopAfterMin",  "Автостоп сеанса, мин",      1440, false, "edStopMin", "0–1440 · 0 = без автостопа"]
-        , ["maxRounds",     "Лимит раундов",              500, true,  "edMaxRounds", "0–500 · 0 = без лимита"]] {
-        y := 148 + (i - 1) * 69
-        PanelText([560, y + 3, 218, 23], spec[2], 11, "bold")
-        edit := PanelAdd("Edit", [782, y, 88, 28], "", 10, "bold", "ink", "well", "Center -E0x200 +Border Limit8")
-        PanelText([560, y + 33, 310, 19], spec[6], 9, "norm", "muted")
-        p.timers.Push({key:spec[1], max:spec[3], integer:spec[4], legacy:spec[5], edit:edit, loaded:-1})
-    }
-    p.saveTimers := PanelButton([560, 436, 178, 34], "Сохранить таймеры", OnPanelSaveTimers, "primary")
-    p.settingsNote := PanelText([560, 480, 310, 42], "Редактируются после остановки сеанса.", 9, "norm", "muted")
-    p.advancedLink := PanelButton([644, 542, 244, 30], "Дополнительные настройки  ›", PanelGo.Bind("advanced"), , "canvas")
+    PanelText([200, 315, 310, 24], "Тема", 12, "bold")
+    p.themeChoice := PanelCombo([561, 313, 307, 26], ["Тёмная", "Серая", "Светлая"])
+    p.themeChoice.OnEvent("Change", PanelInvoke.Bind(OnPanelThemeChoice))
+    PanelText([200, 351, 668, 29], "Меняет только оформление панели.", 10, "norm", "muted")
+
+    p.advancedLink := PanelButton([180, 430, 245, 36], "Дополнительные настройки  ›", PanelGo.Bind("advanced"), , "canvas")
+    PanelText([180, 476, 708, 36], "Свои лимиты, отряд, профиль ЦП, координаты и клавиши.", 10, "norm", "muted", "canvas")
+    p.settingsNote := PanelText([180, 529, 708, 36], "", 10, "norm", "muted", "canvas")
 }
 
 PanelBuildAdvanced() {
@@ -12628,8 +12635,8 @@ PanelBuildAdvanced() {
     }
 
     PanelText([198, 375, 672, 25], "Подробные настройки", 13, "bold")
-    UI.btnAfk := PanelButton([198, 407, 208, 34], "Очередь и точки…", ShowAfkSettings)
-    PanelText([423, 413, 447, 25], "Профиль ЦП, очередь, облако, изменение точек.", 9, "norm", "muted")
+    UI.btnAfk := PanelButton([198, 407, 208, 34], "Матчи и лимиты…", ShowAfkSettings)
+    PanelText([423, 413, 447, 25], "Лимиты, отряд, профиль ЦП и изменение точек.", 9, "norm", "muted")
     UI.btnExt := PanelButton([198, 452, 208, 34], "XP, маршрут и Discord…", ShowExtraSettings)
     PanelText([423, 458, 447, 25], "Действия XP, запись маршрута, уведомления.", 9, "norm", "muted")
     UI.btnKeys := PanelButton([198, 497, 208, 34], "Горячие клавиши…", ShowKeySettings)
@@ -12795,8 +12802,9 @@ BuildGui() {
         , views:Map("home", [], "log", [], "settings", [], "advanced", [], "finds", [], "startup", [])
         , titles:Map("home", "Сеанс", "log", "Журнал", "settings", "Настройки", "advanced", "Дополнительно"
             , "finds", "Находки", "startup", "Проверка запуска")
-        , nav:Map(), themes:Map(), paint:[], buttons:Map(), values:Map(), coordValues:[], timers:[]
-        , coordChoice:0, preview:0, customSize:0, themeWarning:"", windowAt:0, windowTarget:0, actionKey:""
+        , nav:Map(), paint:[], buttons:Map(), values:Map(), coordValues:[], stopValues:[], stopLoaded:-1
+        , coordChoice:0, preview:0, customSize:0, themeWarning:"", settingsWarning:""
+        , windowAt:0, windowTarget:0, actionKey:"", actionHwnd:0, actionGeneration:0
         , logDirty:false, logSnapshot:0, logText:""
         , findingsButtons:Map(), findingsFilter:"all", findingsKey:"", findingsRows:[], findingsCounts:Map(), findingsError:false}
     UI.panel := p
@@ -12819,60 +12827,105 @@ BuildGui() {
     PanelGo("home")
 }
 
-PanelCanEditTimers() {
+PanelCanEditSetup() {
     global ST
-    return !ST.running && !ST.startWorkers && !ST.stopWorkers && !ST.mouseCalActive
+    return !ST.running && !ST.startWorkers && !ST.stopWorkers && !ST.mouseCalActive && ST.stopActionKind = ""
 }
 
-OnPanelSaveTimers(*) {
-    global CFG, UI
-    p := UI.panel
-    if (!p || !PanelCanEditTimers())
-        return
-    changes := []
-    for timer in p.timers {
-        value := ParseNumSafe(timer.edit.Value, -1, 0, timer.max, timer.integer)
-        if (value < 0) {
-            PanelPut(p.settingsNote, "Во всех четырёх полях должны быть числа; 0 отключает соответствующий лимит или задержку.")
-            return
-        }
-        changes.Push(value)
-    }
-    prev := Critical("On")
-    try {
-        if !PanelCanEditTimers()
-            return
-        for i, timer in p.timers
-            CFG.%timer.key% := changes[i]
-    } finally Critical(prev)
-    ; Только четыре числа, без перезаписи режима, хоткеев и других параметров.
+PanelSavePreference(section, values) {
+    global UI
     ok := true
-    for i, timer in p.timers {
-        timer.loaded := -1
-        try IniWrite(changes[i], IniPath(), "afk", timer.key)
-        catch
+    for key, value in values {
+        try IniWrite(value, IniPath(), section, key)
+        catch as e {
             ok := false
-        if UI.afkGui
-            try UI.%timer.legacy%.Value := changes[i]
+            Log("[!] Не удалось сохранить [" section "] " key " в forma.ini: " e.Message)
+        }
     }
-    UpdateTrayChecks()
-    PanelPut(p.settingsNote, ok ? "Таймеры применены и сохранены в forma.ini."
-        : "Таймеры применены, но не все параметры записались в forma.ini.")
-    Log(ok ? "[i] Быстрые таймеры сохранены." : "[!] Не удалось полностью записать быстрые таймеры в forma.ini.")
+    if UI.panel
+        UI.panel.settingsWarning := ok ? "" : "Настройка применена, но не полностью сохранена в forma.ini."
+    if !ok
+        Flash("Не удалось сохранить настройку в forma.ini", 2600)
+    return ok
+}
+
+OnPanelBackgroundChange() {
+    global CFG, ST, UI
+    i := UI.panel.backgroundChoice.Value
+    if (!PanelCanEditSetup() || i < 1 || i > 4)
+        return
+    bg := !!((i - 1) & 1), smart := !!((i - 1) & 2)
+    previous := Critical("On")
+    try {
+        if !PanelCanEditSetup()
+            return
+        CFG.bgMode := bg, CFG.smartRestore := smart, ST.bgWarned := false
+    } finally Critical(previous)
+    SmartAlertClear()
+    PanelSavePreference("mode", Map("bg", bg ? 1 : 0, "smartRestore", smart ? 1 : 0))
+    Log("[i] Вне фокуса: " PanelBackgroundOptions()[i].label ".")
+}
+
+OnPanelStopChoice() {
+    global UI
+    p := UI.panel, i := p.stopChoice.Value
+    if (i >= 1 && i <= p.stopValues.Length)
+        SetStopTimerPreset(p.stopValues[i])
+}
+
+OnPanelThemeChoice() {
+    global UI
+    i := UI.panel.themeChoice.Value
+    if (i >= 1 && i <= 3)
+        OnPanelThemeChange(["dark", "gray", "light"][i])
 }
 
 PanelRefreshSettings() {
-    global CFG, UI
-    p := UI.panel, canEdit := PanelCanEditTimers()
-    for timer in p.timers {
-        value := CFG.%timer.key%
-        if (timer.loaded != value) {
-            timer.loaded := value
-            timer.edit.Value := Format("{:g}", value)
+    global CFG, ST, UI
+    p := UI.panel, canEdit := PanelCanEditSetup(), i := PanelBackgroundChoice()
+    if (p.backgroundChoice.Value != i)
+        p.backgroundChoice.Value := i
+    PanelPut(p.backgroundHint, PanelBackgroundOptions()[i].hint)
+    if (p.stopLoaded != CFG.stopAfterMin) {
+        labels := [], p.stopValues := [], selected := 0
+        for i, preset in StopTimerPresets() {
+            labels.Push(preset[2]), p.stopValues.Push(preset[1])
+            if (CFG.stopAfterMin = preset[1])
+                selected := i
         }
-        timer.edit.Enabled := canEdit
+        if !selected {
+            labels.Push("Свой лимит: " Format("{:g}", CFG.stopAfterMin) " мин")
+            p.stopValues.Push(CFG.stopAfterMin), selected := labels.Length
+        }
+        p.stopChoice.Delete()
+        p.stopChoice.Add(labels)
+        p.stopChoice.Value := selected
+        p.stopLoaded := CFG.stopAfterMin
     }
-    p.saveTimers.Enabled := canEdit
+    ; Возвращаем правильный выбор и при запоздалом событии, когда сеанс уже начался.
+    for i, minutes in p.stopValues {
+        if (minutes = CFG.stopAfterMin) {
+            if (p.stopChoice.Value != i)
+                p.stopChoice.Value := i
+            break
+        }
+    }
+    theme := CFG.panelTheme = "light" ? 3 : (CFG.panelTheme = "gray" ? 2 : 1)
+    if (p.themeChoice.Value != theme)
+        p.themeChoice.Value := theme
+    p.backgroundChoice.Enabled := canEdit, p.stopChoice.Enabled := canEdit
+    PanelPut(p.settingsNote, canEdit ? "" : (ST.stopActionKind != "" ? "Сначала отмените действие автостопа на странице «Сеанс»."
+        : "Остановите сеанс, чтобы изменить ввод или автостоп."))
+    finish := CFG.stopAfterMin <= 0 ? "Таймер выключен. Свой лимит задаётся в «Матчи и лимиты»."
+        : (CFG.finishMatch && (CFG.botMode = "auto" || CFG.botMode = "queue")
+            ? "Если идёт матч, остановка после его завершения." : "Считает время сеанса, кроме пауз.")
+    if ((CFG.stopAfterMin > 0 || CFG.maxRounds > 0) && CFG.stopAction != "none") {
+        if CFG.dryRun
+            finish .= " В DryRun это действие не выполняется."
+        else
+            finish .= CFG.stopAction = "close_game" ? " После автостопа — закрыть игру." : " После автостопа — перевести ПК в сон."
+    }
+    PanelPut(p.autoStopHint, finish)
 }
 
 PanelWindowSnapshot(target) {
@@ -12979,103 +13032,145 @@ PanelAutoStopClock(elapsed) {
 }
 
 PanelModeHint(mode) {
+    global CFG
     switch mode {
-        case "queue": return "Запускает следующие матчи без автоматического боя."
-        case "antiafk": return "Делает периодические движения в открытом матче. Не запускает очередь."
-        case "xp": return "Выполняет выбранное действие по таймеру в открытом режиме LEGO / Creative."
-        default: return "Запускает очередь и управляет персонажем в матче Zero Build."
+        case "queue": return "Цикл матчей без автоматического боя."
+        case "antiafk": return "Движения в открытом матче, без очереди."
+        case "xp": return "Действия по таймеру в LEGO / Creative."
+        default: return CFG.teamSafe ? "Очередь Zero Build, бой вручную." : "Очередь и управление в матче Zero Build."
     }
 }
 
-PanelWindowStatus(window) {
-    global CFG, ST
-    if !window.hwnd
-        return {title:"Окно Fortnite не найдено", hint:"Запустите саму игру: окна Epic Games Launcher недостаточно."}
-    name := window.cloud != "" ? "Облачное окно" : "Fortnite"
-    if window.minimized
-        return {title:name ": свёрнуто", hint:"Разверните окно игры, чтобы FORMA могла получать кадры."}
-    if (ST.running && !ST.paused && window.hwnd = ST.hwnd && ST.gameHungAt)
-        return {title:name ": нет ответа", hint:"Ввод приостановлен. Дождитесь, пока игра завершит загрузку."}
-    if window.focused
-        return {title:name ": в фокусе", hint:"Окно найдено. Чтобы проверить кадр, откройте проверку захвата."}
-    if CFG.dryRun
-        hint := "Для DryRun фокус не нужен. Не сворачивайте игру."
-    else if CFG.bgMode
-        hint := "Фоновые клавиши включены. Для мыши в матче вернитесь в игру."
-    else if CFG.smartRestore
-        hint := "«Умный фон» помогает с кликами меню. В матче вернитесь в игру."
-    else
-        hint := "Переключитесь в игру, чтобы FORMA могла отправлять клавиши и клики."
-    return {title:name ": вне фокуса", hint:hint}
+PanelReadWindow(force := false) {
+    global UI
+    p := UI.panel, now := A_TickCount
+    if (force || !p.windowAt || now - p.windowAt >= 1000) {
+        p.windowTarget := FindGameWindowCandidate(), p.windowAt := now
+    }
+    return PanelWindowSnapshot(p.windowTarget)
 }
 
-PanelSessionAction() {
+PanelWindowStatus(window, action, now) {
+    global CFG, ST
+    if !window.hwnd
+        return {title:"Ожидаю Fortnite", hint:"Откройте игру. Окно Epic Games Launcher не подходит.", help:true}
+    name := window.cloud != "" ? "Облачное окно" : "Fortnite"
+    if window.minimized
+        return {title:name ": свёрнуто", hint:"Разверните окно игры, чтобы FORMA могла получать кадры.", help:true}
+    if (ST.running && !ST.paused && window.hwnd = ST.hwnd) {
+        if ST.gameHungAt
+            return {title:name ": нет ответа", hint:"Ввод приостановлен. Дождитесь окончания загрузки игры.", help:true}
+        ; Только последний замер цикла для этого окна и режима. Без пробного захвата.
+        tick := ST.tickProfile
+        if (tick && tick.outcome = "кадр недоступен" && tick.HasOwnProp("captureContext")
+            && tick.captureContext.hwnd = window.hwnd && tick.captureContext.dry = CFG.dryRun
+            && tick.captureContext.mode = CFG.botMode && tick.captureContext.focused = window.focused
+            && now - (tick.at + tick.totalMs) <= 2000 && tick.at >= ST.startedAt) {
+            return {title:"Не получен кадр Fortnite", hint:"Откройте проверку захвата. Проверьте, что Fortnite в оконном режиме без рамки.", help:true}
+        }
+    }
+    if window.focused {
+        hint := action.key = "start" ? "Можно начать. Кадр проверится после запуска." : "Используется активное окно игры."
+        return {title:name ": в фокусе", hint:hint, help:false}
+    }
+    if CFG.dryRun
+        hint := "Для DryRun фокус не нужен. Не сворачивайте игру."
+    else if (PanelBackgroundChoice() != 1)
+        hint := PanelBackgroundOptions()[PanelBackgroundChoice()].hint
+    else {
+        switch action.key {
+            case "start": hint := "Запустите сеанс, затем переключитесь в Fortnite для ввода."
+            case "resume", "queue": hint := "Продолжите работу, затем переключитесь в Fortnite для ввода."
+            default: hint := "Переключитесь в Fortnite — без фокуса ввод на паузе."
+        }
+    }
+    return {title:name ": вне фокуса", hint:hint, help:false}
+}
+
+PanelSessionAction(window) {
     global CFG, ST
     if ST.stopWorkers
         return {key:"", text:"Остановка…"}
     if ST.startWorkers
         return {key:"", text:"Запуск…"}
     if ST.mouseCalActive
-        return {key:"pause", text:"Отменить тест мыши"}
-    if ST.running {
-        if ST.paused
-            return {key:"resume", text:"Продолжить сеанс"}
-        if ST.cancelHold
-            return {key:"queue", text:"Возобновить очередь"}
-        return {key:"pause", text:"Пауза"}
-    }
-    if (ST.stopActionKind != "")
+        return {key:"mouse", text:"Отменить тест мыши"}
+    if (!ST.running && ST.stopActionKind != "")
         return {key:"cancel", text:"Отменить автостоп"}
-    ready := !ST.macroRec && !ST.macroCountdown && !ST.pickActive
-    return {key:ready ? "start" : "", text:CFG.dryRun ? "Начать проверку" : "Запустить сеанс"}
+    if (ST.running && !ST.paused && !ST.cancelHold)
+        return {key:"pause", text:"Пауза"}
+    ; Пауза и остановка доступны независимо от окна; запуск и продолжение — нет.
+    if !window.hwnd
+        return {key:"", text:"Жду окно Fortnite"}
+    if window.minimized
+        return {key:"", text:"Разверните Fortnite"}
+    if (ST.macroRec || ST.macroCountdown)
+        return {key:"", text:"Запись маршрута…"}
+    if ST.pickActive
+        return {key:"", text:"Захват координат…"}
+    if ((!ST.running || ST.paused) && (ST.mouseCalWorkers || ST.tickLiveCount || ST.inputReleasesLive || ST.inputDownsLive))
+        return {key:"", text:"Завершаю действие…"}
+    if ST.running
+        return ST.paused ? {key:"resume", text:"Продолжить сеанс"} : {key:"queue", text:"Возобновить очередь"}
+    return {key:"start", text:CFG.dryRun ? "Начать проверку" : "Запустить сеанс"}
 }
 
-OnPanelSessionAction(*) {
-    global UI
-    action := PanelSessionAction(), p := UI.panel
-    ; Не исполняем новое действие под старой надписью, если состояние изменилось между обновлениями.
-    if (!p || p.view != "home" || action.key != p.actionKey || UI.btnStart.Text != action.text)
+OnPanelSessionAction() {
+    global UI, ST
+    p := UI.panel
+    if (!p || !UI.visible || p.view != "home" || p.actionKey = "")
         return
-    switch action.key {
-        case "start": OnStart()
-        case "pause", "resume": OnPause()
-        case "queue": OnResumeQueue()
-        case "cancel": OnStop("отмена автостопа")
+    key := p.actionKey, hwnd := p.actionHwnd, gen := p.actionGeneration, caption := UI.btnStart.Text
+    window := PanelReadWindow(true), action := PanelSessionAction(window)
+    needsWindow := key = "start" || key = "resume" || key = "queue"
+    ; Повторно проверяем состояние и цель, не выполняем команду под старой надписью.
+    if (key != action.key || caption != action.text || gen != ST.startGeneration || (needsWindow && window.hwnd != hwnd))
+        return
+    switch key {
+        case "start": OnStart(gen, hwnd)
+        case "pause", "resume", "mouse": OnPause(key, gen)
+        case "queue": OnResumeQueue(gen)
+        case "cancel": CancelStopAction()
     }
 }
 
 PanelUpdateHome() {
     global CFG, ST, UI
-    p := UI.panel, now := A_TickCount
-    if (!p.windowAt || now - p.windowAt >= 1000) {
-        p.windowTarget := FindGameWindowCandidate(), p.windowAt := now
-    }
-    window := PanelWindowStatus(PanelWindowSnapshot(p.windowTarget))
-    PanelPut(p.windowTitle, window.title)
-    PanelPut(p.windowHint, window.hint)
+    p := UI.panel, window := PanelReadWindow(), now := A_TickCount
+    button := PanelSessionAction(window), status := PanelWindowStatus(window, button, now)
+    PanelPut(p.windowTitle, status.title)
+    PanelPut(p.windowHint, status.hint)
+    p.homeCheck.Visible := status.help
+    canEdit := PanelCanEditSetup()
+    UI.ddMode.Visible := canEdit
+    p.modeName.Visible := !canEdit
+    PanelPut(p.modeName, ModeRu(CFG.botMode))
     PanelPut(p.modeHint, PanelModeHint(CFG.botMode))
-    PanelPut(p.inputLabel, CFG.dryRun ? "Клавиши и клики не отправляются." : "Без DryRun FORMA может отправлять ввод в игру.")
-    button := PanelSessionAction()
-    p.actionKey := button.key
+    UI.cbDry.Enabled := CanChangeDryRun()
+    PanelPut(p.inputLabel, CFG.dryRun ? "Клавиши и клики не отправляются." : "FORMA может отправлять клавиши и клики.")
+    p.actionKey := button.key, p.actionHwnd := window.hwnd, p.actionGeneration := ST.startGeneration
     if (UI.btnStart.Text != button.text)
         UI.btnStart.Text := button.text
     UI.btnStart.Enabled := button.key != ""
-    UI.btnBypass.Visible := ST.running && !ST.paused && !ST.leaveActive && !ST.cancelHold
-        && (ST.state = "GAME" || ST.state = "DEATH")
+    UI.btnBypass.Visible := !status.help && button.key = "pause" && !ST.leaveActive && (ST.state = "GAME" || ST.state = "DEATH")
 
     note := ""
     if (ST.stopActionKind != "") {
-        title := "Автостоп · " ST.stopActionLeft " с", note := "Esc отменяет действие после сеанса."
+        title := (ST.stopActionKind = "close_game" ? "Закрытие Fortnite" : "Сон ПК") " · " ST.stopActionLeft " с"
+        note := "«Отменить автостоп» или Esc отменяют действие после сеанса."
     } else if ST.mouseCalActive {
         title := "Тест мыши"
     } else if !ST.running {
         title := ST.startWorkers ? "Подготовка запуска" : (ST.stopWorkers ? "Остановка сеанса" : "Сеанс не запущен")
     } else if ST.paused {
         title := "Сеанс на паузе"
-        note := ST.cancelHold ? "Возобновление сеанса не запустит очередь — подтвердите её отдельно."
-            : "Чтобы возобновить работу, нажмите «Продолжить сеанс»."
+        if (button.key = "resume")
+            note := ST.cancelHold ? "Возобновление сеанса не запустит очередь — подтвердите её отдельно."
+                : "Сеанс продолжится только по вашей команде."
     } else if ST.cancelHold {
-        title := "Очередь приостановлена", note := "Нажмите «Возобновить очередь», когда будете готовы."
+        title := "Очередь приостановлена"
+        if (button.key = "queue")
+            note := "Подбор продолжится только по вашей команде."
     } else {
         title := StateRu(ST.leaveActive ? "LEAVING" : ST.state)
         note := ST.lastAction
@@ -13123,7 +13218,7 @@ UpdateUiStatus() {
         return
     PanelPut(p.startKey, CFG.hkStart != "" ? "Старт / стоп: " CFG.hkStart : "")
     PanelPut(p.menuKey, CFG.hkMenu != "" ? "Меню: " CFG.hkMenu : "")
-    PanelPut(UI.foot, p.themeWarning)
+    PanelPut(UI.foot, p.themeWarning != "" ? p.themeWarning : p.settingsWarning)
     switch p.view {
         case "home":
             PanelUpdateHome()
@@ -13139,11 +13234,11 @@ UpdateUiStatus() {
 
 OnPanelResetFinds(*) {
     global CFG, ST, UI
-    if (!UI.panel || !PanelCanEditTimers())
+    if (!UI.panel || !PanelCanEditSetup())
         return
     answer := MsgBox("Обнулить счётчики находок за сеанс и за всё время? История и остальные показатели не изменятся."
         , "FORMA — сброс находок", "YesNo Default2 Icon? Owner" UI.gui.Hwnd)
-    if (answer != "Yes" || !PanelCanEditTimers())
+    if (answer != "Yes" || !PanelCanEditSetup())
         return
     try IniWrite(0, IniPath(), "stats", "totalTokens")
     catch {
@@ -13189,106 +13284,87 @@ HidePanelStatus(*) {
 }
 
 ShowAfkSettings(*) {
-    global CFG, UI
+    global UI
     if UI.afkGui {
         SyncAfkFields()
+        UI.afkTabs.Value := 1
+        UI.afkResult.Value := PanelCanEditSetup() ? "Сохраните изменения, чтобы оставить их после перезапуска." : "Остановите сеанс перед сохранением."
         UI.afkGui.Show()
         return
     }
-    g := Gui("-MaximizeBox -DPIScale", FormaTitle() " — настройки AFK, очереди и координат")
-    g.BackColor := "0A0E13", UI.afkGui := g
-    fnt := "Segoe UI"
-    g.SetFont("s13 bold c38BDF8", fnt)
-    g.AddText("x18 y10 w320 h26", "НАСТРОЙКИ AFK И ОЧЕРЕДИ")
-    g.SetFont("s9 norm cC9D4E0", fnt)
-    bToExt := g.AddButton("x344 y10 w102 h26", "XP / Discord…")
-    bClose := g.AddButton("x452 y10 w76 h26", "Закрыть")
-    bToExt.OnEvent("Click", (*) => ShowExtraSettings())
-    bClose.OnEvent("Click", (*) => HideAfkSettings())
-
-    ; Блок 1: таймеры цикла, итоги, очередь и профиль ЦП
-    g.SetFont("s9 bold c7BD88F", fnt)
-    g.AddText("x18 y42 w510 h18", "ЦИКЛ МАТЧЕЙ, ЛИМИТЫ СЕССИИ И ПРОИЗВОДИТЕЛЬНОСТЬ")
-    g.SetFont("s9 norm cC9D4E0", fnt)
-    g.AddText("x18 y65 w350 h20", "Выходить из матча через, мин (0 = до конца):")
-    UI.edMatchMin := g.AddEdit("x408 y62 w120 h23 +Background0C1219 cFFFFFF Center", "0")
-    g.AddText("x18 y92 w350 h20", "Пауза в лобби перед «Играть», сек (0 = сразу):")
-    UI.edLobbySec := g.AddEdit("x408 y89 w120 h23 +Background0C1219 cFFFFFF Center", "0")
-    g.AddText("x18 y119 w350 h20", "Авто-стоп сессии через, мин (0 = без лимита):")
-    UI.edStopMin := g.AddEdit("x408 y116 w120 h23 +Background0C1219 cFFFFFF Center", "0")
-    g.AddText("x18 y146 w350 h20", "Лимит раундов за сессию (0 = без лимита):")
-    UI.edMaxRounds := g.AddEdit("x408 y143 w120 h23 +Background0C1219 cFFFFFF Center", "0")
-    g.AddText("x18 y173 w365 h20", "Пауза отряда / ошибка очереди, сек (0 = выкл):")
-    UI.edSquadGrace := g.AddEdit("x408 y170 w56 h23 +Background0C1219 cFFFFFF Center", "45")
-    UI.edMmRec := g.AddEdit("x472 y170 w56 h23 +Background0C1219 cFFFFFF Center", "0")
-    g.AddText("x18 y201 w260 h20", "На экране итогов матча:")
-    UI.ddEndAct := g.AddDropDownList("x282 y198 w246 Choose1"
+    g := Gui("-MaximizeBox", FormaTitle() " — дополнительные настройки")
+    g.BackColor := "F6F7F9", UI.afkGui := g
+    g.SetFont("s11 bold", "Segoe UI")
+    g.AddText("x18 y11 w510 h23", "Настройки по задаче")
+    g.SetFont("s9 norm", "Segoe UI")
+    tab := UI.afkTabs := g.AddTab3("x18 y43 w556 h401", ["Матчи и лимиты", "Окно и ЦП", "Координаты"])
+    tab.UseTab(1)
+    for i, spec in [["edMatchMin", "Лимит матча, мин (0 = до конца)"]
+        , ["edLobbySec", "Пауза в лобби, с (0 = без ожидания)"]
+        , ["edStopMin", "Автостоп, мин (0 = выключен)"]
+        , ["edMaxRounds", "Лимит раундов (0 = без лимита)"]] {
+        y := 80 + (i - 1) * 30
+        g.AddText("x34 y" (y + 3) " w335 h23", spec[2])
+        UI.%spec[1]% := g.AddEdit("x371 y" y " w184 h24 Center Limit8")
+    }
+    g.AddText("x34 y204 w234 h22", "На экране итогов матча:")
+    UI.ddEndAct := g.AddDropDownList("x269 y200 w286 Choose1"
         , ["Играть снова (резерв «В лобби»)", "Всегда выходить в лобби (Squad)"])
-    g.AddText("x18 y229 w260 h20", "После авто-стопа сессии:")
-    UI.ddStopAct := g.AddDropDownList("x282 y226 w246 Choose1"
+    g.AddText("x34 y234 w234 h22", "После автостопа сеанса:")
+    UI.ddStopAct := g.AddDropDownList("x269 y230 w286 Choose1"
         , ["Ничего не делать", "Закрыть Fortnite (отсчёт 15 с)", "Спящий режим ПК (отсчёт 15 с)"])
-    g.AddText("x18 y257 w260 h20", "Спящий режим Fortnite:")
-    UI.ddSleepAct := g.AddDropDownList("x282 y254 w246 Choose1"
-        , ["Нажать «Продолжить игру»", "Остановить бота", "Ждать без нажатий"])
-    g.AddText("x18 y285 w260 h20", "Профиль нагрузки на ЦП:")
-    UI.ddPerf := g.AddDropDownList("x282 y282 w246 Choose1"
-        , ["Быстрый (50 мс — игровой ПК)", "Сбалансированный (85 мс — фон)", "Экономия ЦП (150 мс — ноутбук)"])
+    g.AddText("x34 y266 w177 h22", "Пауза отряда, с")
+    UI.edSquadGrace := g.AddEdit("x214 y262 w55 h24 Center Limit8")
+    g.AddText("x292 y266 w201 h22", "Ожидание ошибки очереди, с")
+    UI.edMmRec := g.AddEdit("x501 y262 w54 h24 Center Limit8")
+    for i, spec in [["cbQueueAfk", "Движение в AFK-очереди"], ["cbFinishMatch", "Доиграть при автостопе"]
+        , ["cbWaitSquad", "Ждать отряд / возрождение"], ["cbStopTok", "Стоп при находке жетона"]
+        , ["cbTeam", "Бой вручную в «Авто-игре»"], ["cbSquad", "Выходить, если отряд пуст"]] {
+        x := Mod(i - 1, 2) ? 292 : 34, y := 301 + ((i - 1) // 2) * 32
+        UI.%spec[1]% := g.AddCheckbox("x" x " y" y " w245 h24", spec[2])
+    }
 
-    ; Блок 2: опции поведения (две компактные колонки)
-    UI.cbQueueAfk := g.AddCheckBox("x18 y314 w252 h21", "Живое движение в AFK-очереди")
-    UI.cbFinishMatch := g.AddCheckBox("x278 y314 w252 h21", "Доиграть матч при таймере стопа")
-    UI.cbWaitSquad := g.AddCheckBox("x18 y336 w252 h21", "Ждать живой отряд / возрождение")
-    UI.cbStopTok := g.AddCheckBox("x278 y336 w252 h21", "Стоп очереди при находке жетона")
-    UI.cbAlert := g.AddCheckBox("x18 y358 w252 h21", "Звуковой сигнал (фон и жетон)")
-    UI.cbTreasure := g.AddCheckBox("x278 y358 w252 h21", "Час сокровищ (шанс жетона 1.5×)")
-    UI.cbCloud := g.AddCheckBox("x18 y380 w252 h21", "Облако (GFN / Xbox / Luna)")
-    UI.cbMiniStart := g.AddCheckBox("x278 y380 w252 h21", "Показывать мини-HUD при старте")
-    UI.cbAwake := g.AddCheckBox("x18 y402 w252 h21", "Не давать Windows уходить в сон")
-    UI.cbHideCap := g.AddCheckBox("x278 y402 w252 h21", "Скрывать окна FORMA от захвата")
+    tab.UseTab(2)
+    g.AddText("x34 y85 w222 h23", "Профиль нагрузки на ЦП:")
+    UI.ddPerf := g.AddDropDownList("x269 y81 w286 Choose1"
+        , ["Быстрый (50 мс)", "Сбалансированный (85 мс)", "Экономия ЦП (150 мс)"])
+    g.AddText("x34 y122 w222 h23", "Спящий режим Fortnite:")
+    UI.ddSleepAct := g.AddDropDownList("x269 y118 w286 Choose1"
+        , ["Нажать «Продолжить игру»", "Остановить FORMA", "Ждать без нажатий"])
+    for i, spec in [["cbCloud", "Облако (GFN / Xbox / Luna)"], ["cbMiniStart", "Показывать мини-HUD при старте"]
+        , ["cbAwake", "Не давать Windows уходить в сон"], ["cbHideCap", "Скрывать окна FORMA от захвата"]
+        , ["cbAlert", "Звуковой сигнал"], ["cbTreasure", "Час сокровищ"]]
+        UI.%spec[1]% := g.AddCheckbox("x34 y" (160 + (i - 1) * 31) " w521 h24", spec[2])
 
-    ; Блок 3: координаты кнопок меню + интерактивный захват курсором за 3 секунды
-    g.SetFont("s9 bold cE9C46A", fnt)
-    g.AddText("x18 y432 w510 h18", "ТОЧКИ КНОПОК (МАСШТАБИРУЮТСЯ · ЗАХВАТ КУРСОРОМ ЗА 3 СЕК)")
-    g.SetFont("s9 norm cC9D4E0", fnt)
-    g.AddText("x18 y456 w180 h20", "Базовое разрешение:")
-    UI.ddResPreset := g.AddDropDownList("x202 y453 w214 Choose1"
-        , ["1920×1080 (Full HD)", "2560×1440 (2K QHD)", "3840×2160 (4K UHD)", "Авто (окно игры)"])
-    bDefCoord := g.AddButton("x424 y452 w104 h26", "По умолч.")
+    tab.UseTab(3)
+    g.AddText("x34 y84 w184 h21", "Базовое разрешение:")
+    UI.ddResPreset := g.AddDropDownList("x222 y80 w216 Choose1"
+        , ["1920×1080 (Full HD)", "2560×1440 (2K QHD)", "3840×2160 (4K UHD)", "Авто (окно игры)", "Текущая база из профиля"])
+    bDefCoord := g.AddButton("x449 y79 w106 h27", "По умолчанию")
     bDefCoord.OnEvent("Click", (*) => OnResetCoords())
     UI.ddResPreset.OnEvent("Change", (*) => OnResPresetChange())
+    for i, spec in [["Играть", "edPlayX", "edPlayY", "play"]
+        , ["Параметры", "edOptX", "edOptY", "opt"], ["В лобби", "edLeaveX", "edLeaveY", "leave"]] {
+        y := 129 + (i - 1) * 39
+        g.AddText("x34 y" (y + 4) " w184 h20", spec[1] " (X / Y)")
+        UI.%spec[2]% := g.AddEdit("x222 y" y " w104 h26 Center Limit8")
+        UI.%spec[3]% := g.AddEdit("x334 y" y " w104 h26 Center Limit8")
+        g.AddButton("x449 y" y " w106 h27", "Курсор 3 с").OnEvent("Click", StartCoordPick.Bind(spec[4]))
+    }
+    g.AddText("x34 y270 w521 h48", "Кнопки масштабируются под окно игры. Для «Курсор 3 с» наведите мышь на нужную кнопку в Fortnite.")
+    tab.UseTab()
 
-    g.AddText("x18 y486 w210 h20", "Кнопка «Играть» (X / Y):")
-    UI.edPlayX := g.AddEdit("x236 y483 w84 h24 +Background0C1219 cFFFFFF Center", "")
-    UI.edPlayY := g.AddEdit("x328 y483 w84 h24 +Background0C1219 cFFFFFF Center", "")
-    bPickPlay := g.AddButton("x424 y482 w104 h25", "Курсор 3с")
-    bPickPlay.OnEvent("Click", (*) => StartCoordPick("play"))
-
-    g.AddText("x18 y515 w210 h20", "Меню Esc: Параметры (X / Y):")
-    UI.edOptX := g.AddEdit("x236 y512 w84 h24 +Background0C1219 cFFFFFF Center", "")
-    UI.edOptY := g.AddEdit("x328 y512 w84 h24 +Background0C1219 cFFFFFF Center", "")
-    bPickOpt := g.AddButton("x424 y511 w104 h25", "Курсор 3с")
-    bPickOpt.OnEvent("Click", (*) => StartCoordPick("opt"))
-
-    g.AddText("x18 y544 w210 h20", "Меню Esc: В лобби (X / Y):")
-    UI.edLeaveX := g.AddEdit("x236 y541 w84 h24 +Background0C1219 cFFFFFF Center", "")
-    UI.edLeaveY := g.AddEdit("x328 y541 w84 h24 +Background0C1219 cFFFFFF Center", "")
-    bPickLeave := g.AddButton("x424 y540 w104 h25", "Курсор 3с")
-    bPickLeave.OnEvent("Click", (*) => StartCoordPick("leave"))
-
-    g.SetFont("s9 bold cFFFFFF", fnt)
-    bSave := g.AddButton("x18 y576 w332 h34", "Сохранить настройки AFK")
-    g.SetFont("s9 norm cC9D4E0", fnt)
-    bResetStats := g.AddButton("x360 y576 w168 h34", "Сброс статистики")
-    g.SetFont("s8 norm cE9C46A", fnt)
-    UI.afkResult := g.AddText("x18 y616 w510 h20", "Все параметры сохраняются в forma.ini")
-
-    bSave.OnEvent("Click", (*) => OnSaveAfkSettings())
+    bSave := g.AddButton("x18 y458 w306 h33", "Сохранить настройки")
+    bResetStats := g.AddButton("x334 y458 w240 h33", "Сброс статистики…")
+    UI.afkResult := g.AddText("x18 y497 w556 h34", PanelCanEditSetup()
+        ? "Сохраните изменения, чтобы оставить их после перезапуска." : "Остановите сеанс перед сохранением.")
+    bSave.OnEvent("Click", OnSaveAfkSettings)
     bResetStats.OnEvent("Click", (*) => OnResetStats())
     g.OnEvent("Close", (*) => HideAfkSettings())
     g.OnEvent("Escape", (*) => HideAfkSettings())
-    ApplyWindowChrome(g.Hwnd, true)
+    ApplyWindowChrome(g.Hwnd, true, false)
     SyncAfkFields()
-    g.Show("w546 h644")
+    g.Show("w592 h539")
 }
 
 HideAfkSettings(*) {
@@ -13304,8 +13380,12 @@ CoordKindRu(kind) {
         : ((kind = "leave") ? "Меню Esc: В лобби" : "Кнопка «Играть»")
 }
 
-StartCoordPick(kind) {
+StartCoordPick(kind, *) {
     global ST, UI
+    if !PanelCanEditSetup() {
+        UI.afkResult.Value := "Остановите сеанс перед изменением координат."
+        return
+    }
     ST.pickActive := true
     ST.pickKind := kind
     ST.pickLeft := 3
@@ -13599,11 +13679,12 @@ GetSelectedRefSize() {
     if (idx = 3)
         return {w: 3840, h: 2160}
     if (idx = 4) {
-        hwnd := GetGameWindow()
-        area := hwnd ? GetClientArea(hwnd) : 0
+        area := PanelClientPreview()
         if area
             return {w: area.w, h: area.h}
     }
+    if (idx = 4 || idx = 5)
+        return {w: CFG.coordRefW, h: CFG.coordRefH}
     return {w: 1920, h: 1080}
 }
 
@@ -13621,6 +13702,10 @@ SyncCoordFields(refW, refH) {
 
 OnResPresetChange(*) {
     global CFG, UI
+    if !PanelCanEditSetup() {
+        UI.afkResult.Value := "Остановите сеанс перед изменением координат."
+        return
+    }
     ref := GetSelectedRefSize()
     CFG.coordRefW := ref.w, CFG.coordRefH := ref.h
     SyncCoordFields(ref.w, ref.h)
@@ -13629,6 +13714,10 @@ OnResPresetChange(*) {
 
 OnResetCoords(*) {
     global CFG, UI
+    if !PanelCanEditSetup() {
+        UI.afkResult.Value := "Остановите сеанс перед изменением координат."
+        return
+    }
     CFG.playNormX := 0.1365, CFG.playNormY := 0.8444
     CFG.optNormX := 0.8738, CFG.optNormY := 0.0674
     CFG.leaveNormX := 0.8105, CFG.leaveNormY := 0.1604
@@ -13653,6 +13742,8 @@ SyncAfkFields() {
         UI.ddSleepAct.Value := (CFG.sleepAction = "stop") ? 2 : ((CFG.sleepAction = "wait") ? 3 : 1)
         UI.ddPerf.Value := (CFG.perfProfile = "balanced") ? 2 : ((CFG.perfProfile = "low_cpu") ? 3 : 1)
         UI.cbQueueAfk.Value := CFG.queueAntiAfk ? 1 : 0
+        UI.cbTeam.Value := CFG.teamSafe ? 1 : 0
+        UI.cbSquad.Value := CFG.squadAutoLeave ? 1 : 0
         UI.cbFinishMatch.Value := CFG.finishMatch ? 1 : 0
         UI.cbWaitSquad.Value := CFG.waitSquadOnDeath ? 1 : 0
         UI.cbAlert.Value := CFG.audioAlert ? 1 : 0
@@ -13662,8 +13753,8 @@ SyncAfkFields() {
         UI.cbMiniStart.Value := CFG.miniHudStart ? 1 : 0
         UI.cbAwake.Value := CFG.keepAwake ? 1 : 0
         UI.cbHideCap.Value := CFG.hideFromCapture ? 1 : 0
-        UI.ddResPreset.Value := (CFG.coordRefW = 2560 && CFG.coordRefH = 1440) ? 2
-            : ((CFG.coordRefW = 3840 && CFG.coordRefH = 2160) ? 3 : 1)
+        UI.ddResPreset.Value := (CFG.coordRefW = 1920 && CFG.coordRefH = 1080) ? 1
+            : ((CFG.coordRefW = 2560 && CFG.coordRefH = 1440) ? 2 : ((CFG.coordRefW = 3840 && CFG.coordRefH = 2160) ? 3 : 5))
         SyncCoordFields(CFG.coordRefW, CFG.coordRefH)
     }
 }
@@ -13681,11 +13772,23 @@ ParseNumSafe(str, def, lo, hi, asInt := true) {
 
 OnSaveAfkSettings(*) {
     global CFG, ST, UI, HUD
+    if !PanelCanEditSetup() {
+        UI.afkResult.Value := "Остановите сеанс перед сохранением."
+        return
+    }
     CancelCoordPick(false)
-    CFG.matchMaxMin := ParseNumSafe(UI.edMatchMin.Value, 0, 0, 180, false)
-    CFG.lobbyDelaySec := ParseNumSafe(UI.edLobbySec.Value, 0, 0, 600, true)
-    CFG.stopAfterMin := ParseNumSafe(UI.edStopMin.Value, 0, 0, 1440, false)
-    CFG.maxRounds := ParseNumSafe(UI.edMaxRounds.Value, 0, 0, 500, true)
+    limits := []
+    for spec in [[UI.edMatchMin, 180, false], [UI.edLobbySec, 600, true], [UI.edStopMin, 1440, false], [UI.edMaxRounds, 500, true]] {
+        value := ParseNumSafe(spec[1].Value, -1, 0, spec[2], spec[3])
+        if (value < 0) {
+            UI.afkTabs.Value := 1
+            spec[1].Focus()
+            UI.afkResult.Value := "В каждом поле лимита нужно число. 0 отключает лимит или задержку."
+            return
+        }
+        limits.Push(value)
+    }
+    CFG.matchMaxMin := limits[1], CFG.lobbyDelaySec := limits[2], CFG.stopAfterMin := limits[3], CFG.maxRounds := limits[4]
     CFG.squadGraceSec := ParseNumSafe(UI.edSquadGrace.Value, 45, 10, 300, true)
     mmRaw := ParseNumSafe(UI.edMmRec.Value, 0, 0, 900, true)
     CFG.mmRecoverSec := (mmRaw > 0 && mmRaw < 90) ? 90 : mmRaw
@@ -13696,7 +13799,13 @@ OnSaveAfkSettings(*) {
     CFG.sleepAction := (sl = 2) ? "stop" : ((sl = 3) ? "wait" : "wake")
     pf := UI.ddPerf.Value
     ApplyPerfProfile((pf = 2) ? "balanced" : ((pf = 3) ? "low_cpu" : "fast"))
-    CFG.queueAntiAfk := UI.cbQueueAfk.Value ? true : false
+    CFG.queueAntiAfk := !!UI.cbQueueAfk.Value
+    CFG.teamSafe := !!UI.cbTeam.Value
+    if (CFG.squadAutoLeave != !!UI.cbSquad.Value) {
+        CFG.squadAutoLeave := !!UI.cbSquad.Value
+        ST.squadEmptyCount := 0
+        ST.squadStatus := CFG.squadAutoLeave ? "активен" : "выкл"
+    }
     CFG.finishMatch := UI.cbFinishMatch.Value ? true : false
     if !CFG.finishMatch
         ST.finishMatchArmed := false, ST.finishMatchReason := ""
@@ -13710,8 +13819,6 @@ OnSaveAfkSettings(*) {
     CFG.miniHudStart := UI.cbMiniStart.Value ? true : false
     CFG.keepAwake := UI.cbAwake.Value ? true : false
     CFG.hideFromCapture := UI.cbHideCap.Value ? true : false
-    if ST.running
-        UpdateKeepAwake(CFG.keepAwake)
     ; Применяем флаг скрытия окна от захвата сразу ко всем окнам FORMA
     try {
         aff := CFG.hideFromCapture ? 0x00000011 : 0
@@ -13720,21 +13827,20 @@ OnSaveAfkSettings(*) {
                 DllCall("user32\SetWindowDisplayAffinity", "Ptr", w.Hwnd, "UInt", aff, "Int")
         }
     }
-    ref := GetSelectedRefSize()
-    CFG.coordRefW := ref.w, CFG.coordRefH := ref.h
-    px := ParseNumSafe(UI.edPlayX.Value, Round(CFG.playNormX * ref.w), 1, ref.w - 1, true)
-    py := ParseNumSafe(UI.edPlayY.Value, Round(CFG.playNormY * ref.h), 1, ref.h - 1, true)
-    ox := ParseNumSafe(UI.edOptX.Value, Round(CFG.optNormX * ref.w), 1, ref.w - 1, true)
-    oy := ParseNumSafe(UI.edOptY.Value, Round(CFG.optNormY * ref.h), 1, ref.h - 1, true)
-    lx := ParseNumSafe(UI.edLeaveX.Value, Round(CFG.leaveNormX * ref.w), 1, ref.w - 1, true)
-    ly := ParseNumSafe(UI.edLeaveY.Value, Round(CFG.leaveNormY * ref.h), 1, ref.h - 1, true)
-    CFG.playNormX := Round(px / ref.w, 5), CFG.playNormY := Round(py / ref.h, 5)
-    CFG.optNormX := Round(ox / ref.w, 5), CFG.optNormY := Round(oy / ref.h, 5)
-    CFG.leaveNormX := Round(lx / ref.w, 5), CFG.leaveNormY := Round(ly / ref.h, 5)
+    ; Сохранение лимитов не должно округлять нормированные координаты из профиля.
+    rw := CFG.coordRefW, rh := CFG.coordRefH
+    for spec in [["playNormX", UI.edPlayX, rw], ["playNormY", UI.edPlayY, rh]
+        , ["optNormX", UI.edOptX, rw], ["optNormY", UI.edOptY, rh]
+        , ["leaveNormX", UI.edLeaveX, rw], ["leaveNormY", UI.edLeaveY, rh]] {
+        current := Round(CFG.%spec[1]% * spec[3])
+        px := ParseNumSafe(spec[2].Value, current, 1, spec[3] - 1, true)
+        if (px != current)
+            CFG.%spec[1]% := Round(px / spec[3], 5)
+    }
     ok := SaveSettings()
     UpdateTrayChecks()
-    UpdateStatus()
-    msg := ok ? "Настройки AFK сохранены (ЦП: " PerfRu(CFG.perfProfile)
+    UpdateUiStatus()
+    msg := ok ? "Настройки сохранены (ЦП: " PerfRu(CFG.perfProfile)
         . ", матч: " (CFG.matchMaxMin > 0 ? CFG.matchMaxMin " мин" : "до конца") ")."
         : "Не удалось записать forma.ini — см. журнал."
     try UI.afkResult.Value := msg
@@ -13878,10 +13984,10 @@ OnResetSettings() {
 OnShowHelp() {
     global CFG
     msg := "1. Откройте Fortnite в оконном режиме без рамки. Окно лаунчера не подходит."
-        . "`n2. В разделе «Сеанс» выберите режим и оставьте «Только проверка (DryRun)»."
+        . "`n2. В разделе «Сеанс» выберите режим и оставьте «Проверка без ввода (DryRun)»."
         . "`n3. В разделе «Проверка запуска» проверьте окно и кадр. Затем нажмите «Начать проверку»."
         . "`n`nДля обычного ввода вернитесь в окно игры. Фоновые клавиши не дают управление мышью."
-        . "`nТаймеры, фон и тема — в «Настройках». Координаты, профиль ЦП и клавиши — в «Дополнительных настройках»."
+        . "`nВвод вне фокуса, автостоп и тема — в «Настройках». Остальные параметры — в «Дополнительных настройках»."
         . "`nЖурнал и находки открываются отдельно; данные хранятся рядом с FORMA."
         . "`n`nEsc — стоп · " CFG.hkStart " — старт/стоп · " CFG.hkMenu " — панель/трей."
     MsgBox(msg, FormaTitle() " — справка", "Iconi")
@@ -13918,42 +14024,37 @@ BuildGuiFallback(errMsg := "") {
     g.OnEvent("Close", (*) => OnGuiClose())
 }
 
-ApplyToggles() {
-    global CFG, UI
-    try {
-        m := UI.ddMode.Value
-        CFG.botMode := (m = 2) ? "queue" : ((m = 3) ? "antiafk" : ((m = 4) ? "xp" : "auto"))
-    }
-    try CFG.dryRun := UI.cbDry.Value ? true : false
-    try CFG.smartRestore := UI.cbSmart.Value ? true : false
-    try CFG.squadAutoLeave := UI.cbSquad.Value ? true : false
-    try CFG.bgMode := UI.cbBg.Value ? true : false
-    try CFG.teamSafe := UI.cbTeam.Value ? true : false
-}
-
 OnBotModeChange(*) {
-    global CFG, ST
-    oldMode := CFG.botMode
-    ApplyToggles()
-    if (oldMode != CFG.botMode) {
-        AntiAfkReset()
-        XpModeReset()
-        MacroPlayReset()
-        if (ST.running && !ST.paused)
-            ReleaseKeys()
-        Log("[i] Режим работы: " ModeRu(CFG.botMode))
-        Flash("Режим: " ModeRu(CFG.botMode), 2400)
-    }
-    UpdateTrayChecks()
-    SaveSettings()
-    UpdateStatus()
+    global UI
+    i := UI.ddMode.Value
+    if (i >= 1 && i <= 4)
+        SetBotMode(["auto", "queue", "antiafk", "xp"][i])
 }
 
 SetBotMode(mode) {
     global CFG
-    CFG.botMode := (mode = "queue" || mode = "antiafk" || mode = "xp") ? mode : "auto"
+    mode := (mode = "queue" || mode = "antiafk" || mode = "xp") ? mode : "auto"
+    prev := Critical("On")
+    canEdit := PanelCanEditSetup(), changed := canEdit && mode != CFG.botMode
+    if changed
+        CFG.botMode := mode
+    Critical(prev)
+    if !canEdit {
+        SyncTogglesFromCfg()
+        Flash("Чтобы изменить режим, остановите сеанс", 2400)
+        return
+    }
+    if changed {
+        AntiAfkReset()
+        XpModeReset()
+        MacroPlayReset()
+        Log("[i] Режим работы: " ModeRu(mode))
+        Flash("Режим: " ModeRu(mode), 2400)
+        PanelSavePreference("mode", Map("botMode", mode))
+    }
     SyncTogglesFromCfg()
-    OnBotModeChange()
+    UpdateTrayChecks()
+    UpdateUiStatus()
 }
 
 SetPerfPreset(prof) {
@@ -13968,56 +14069,28 @@ SetPerfPreset(prof) {
     UpdateStatus()
 }
 
-SetStopTimerPreset(mins) {
-    global CFG
-    CFG.stopAfterMin := Max(0, mins)
-    SyncAfkFields()
+SetStopTimerPreset(mins, *) {
+    global CFG, UI
+    previous := Critical("On")
+    canEdit := PanelCanEditSetup()
+    if canEdit
+        CFG.stopAfterMin := Max(0, mins)
+    Critical(previous)
+    if !canEdit {
+        Flash("Чтобы изменить автостоп, остановите сеанс", 2400)
+        return
+    }
+    if UI.afkGui
+        UI.edStopMin.Value := CFG.stopAfterMin
+    PanelSavePreference("afk", Map("stopAfterMin", CFG.stopAfterMin))
     UpdateTrayChecks()
-    SaveSettings()
-    msg := (CFG.stopAfterMin > 0) ? ("Таймер авто-стопа: " CFG.stopAfterMin " мин") : "Таймер авто-стопа выключен"
-    Log("[i] " msg)
-    Flash(msg, 2400)
-    UpdateStatus()
+    Log("[i] " (CFG.stopAfterMin > 0 ? "Таймер автостопа: " CFG.stopAfterMin " мин" : "Автостоп выключен"))
+    UpdateUiStatus()
 }
 
-OnModeOptionsChange(*) {
-    global CFG, ST, UI
-    oldBg := CFG.bgMode, oldDry := CFG.dryRun
-    oldSmart := CFG.smartRestore
-    oldSquad := CFG.squadAutoLeave
-    newBg := UI.cbBg.Value ? true : false
-    if ((oldBg != newBg || oldDry != UI.cbDry.Value) && ST.running && !ST.paused && !ST.mouseCalActive)
-        OnPause()
-    ApplyToggles()
-    if (oldBg != CFG.bgMode) {
-        ST.bgWarned := false
-        Log(CFG.bgMode
-            ? "[i] Фон-клавиатура: клавиши через PostMessage, мышь только при фокусе."
-            : "[i] Фон-клавиатура выключена.")
-        if (ST.running && ST.paused)
-            Flash("Режим ввода изменён; снимите паузу для продолжения", 3200)
-    }
-    if (oldDry != CFG.dryRun) {
-        Log(CFG.dryRun ? "DryRun ВКЛ (только журнал)" : "DryRun ВЫКЛ")
-        if ST.running && ST.paused
-            Flash("Режим ввода изменён; снимите паузу вручную", 3200)
-    }
-    if (oldSmart != CFG.smartRestore) {
-        ST.bgWarned := false
-        SmartAlertClear()
-        Log(CFG.smartRestore
-            ? "[i] Умный фон ВКЛ: для кликов меню подниму Fortnite на ~0.5 с и верну ваше окно и курсор."
-            : "[i] Умный фон ВЫКЛ: окно игры автоматически не активируется.")
-    }
-    if (oldSquad != CFG.squadAutoLeave) {
-        ST.squadEmptyCount := 0
-        ST.squadStatus := CFG.squadAutoLeave ? "активен" : "выкл"
-        Log(CFG.squadAutoLeave
-            ? "[i] Выход при пустом отряде ВКЛ (пауза " CFG.squadGraceSec " с, интервал 5 с, не для Соло)."
-            : "[i] Выход при пустом отряде ВЫКЛ.")
-    }
-    SaveSettings()
-    UpdateStatus()
+OnPanelDryChange(*) {
+    global UI
+    SetDryRun(!!UI.cbDry.Value)
 }
 
 SetAutomaticFeatures() {
@@ -14031,30 +14104,10 @@ SetAutomaticFeatures() {
     CFG.zeroBuild := true
 }
 
-OnTeamModeChange() {
-    global CFG, ST
-    ApplyToggles()
-    ST.combatBrakeUntil := 0, ST.combatMoveUntil := 0
-    SaveSettings()
-    if CFG.teamSafe {
-        CancelRetreatStep()
-        Log("[i] Команда: автоматическое наведение и огонь отключены.")
-        Flash("Команда — бой вручную", 2500)
-    } else {
-        Log("[!] Соло: автоматический бой разрешён (только в режиме «Авто-игра»).")
-        Flash("Соло — автобой разрешён", 2500)
-    }
-    UpdateStatus()
-}
-
 SyncTogglesFromCfg() {
     global CFG, UI
     try UI.ddMode.Value := (CFG.botMode = "queue") ? 2 : ((CFG.botMode = "antiafk") ? 3 : ((CFG.botMode = "xp") ? 4 : 1))
     try UI.cbDry.Value := CFG.dryRun ? 1 : 0
-    try UI.cbSmart.Value := CFG.smartRestore ? 1 : 0
-    try UI.cbSquad.Value := CFG.squadAutoLeave ? 1 : 0
-    try UI.cbBg.Value := CFG.bgMode ? 1 : 0
-    try UI.cbTeam.Value := CFG.teamSafe ? 1 : 0
 }
 
 BuildTrayMenu() {
@@ -14084,12 +14137,8 @@ BuildTrayMenu() {
     tm.Add("Режим работы", mm)
 
     sm := Menu()
-    sm.Add("Без лимита", (*) => SetStopTimerPreset(0))
-    sm.Add("30 минут", (*) => SetStopTimerPreset(30))
-    sm.Add("1 час", (*) => SetStopTimerPreset(60))
-    sm.Add("2 часа", (*) => SetStopTimerPreset(120))
-    sm.Add("4 часа", (*) => SetStopTimerPreset(240))
-    sm.Add("8 часов", (*) => SetStopTimerPreset(480))
+    for preset in StopTimerPresets()
+        sm.Add(preset[2], SetStopTimerPreset.Bind(preset[1]))
     UI.trayTimerMenu := sm
     tm.Add("Таймер остановки", sm)
 
@@ -14105,7 +14154,7 @@ BuildTrayMenu() {
     tm.Add("Окно «Зрение» (F3)", (*) => ToggleVision())
     tm.Add("Сохранить кадр и отчёт (Ctrl+F5)", OnSaveCalibration)
     tm.Add("Сохранить пару DryRun (Ctrl+Shift+F5)", OnSaveDryPair)
-    tm.Add("Настройки AFK и очереди…", (*) => ShowAfkSettings())
+    tm.Add("Матчи и лимиты…", ShowAfkSettings)
     tm.Add("AFK XP, маршрут и Discord…", (*) => ShowExtraSettings())
     tm.Add("Клавиши и сервис…", (*) => ShowKeySettings())
     tm.Add("Открыть папку с журналом", (*) => OnOpenFolder())
@@ -14130,13 +14179,11 @@ UpdateTrayChecks() {
             }
         }
         if UI.trayTimerMenu {
-            for label, mins in Map(
-                "Без лимита", 0, "30 минут", 30, "1 час", 60,
-                "2 часа", 120, "4 часа", 240, "8 часов", 480) {
-                if (Round(CFG.stopAfterMin) = mins)
-                    UI.trayTimerMenu.Check(label)
+            for preset in StopTimerPresets() {
+                if (CFG.stopAfterMin = preset[1])
+                    UI.trayTimerMenu.Check(preset[2])
                 else
-                    UI.trayTimerMenu.Uncheck(label)
+                    UI.trayTimerMenu.Uncheck(preset[2])
             }
         }
         if UI.trayPerfMenu {
@@ -14298,13 +14345,14 @@ StartPermit(gen) {
     return ST.startWorkers > 0 && ST.startGeneration = gen && !ST.stopWorkers && !ST.mouseCalActive
 }
 
-OnStart(expectedGen := 0, *) {
+OnStart(expectedGen := 0, expectedHwnd := 0) {
     global CFG, ST, UI, HUD
     ; Зарезервировать запуск атомарно: Stop должен видеть даже ещё не
     ; включивший running поток, а новый запуск не пересекаться со старым.
     prev := Critical("On")
     ; Автовозобновление не может отменить ручной стоп или чужой активный запуск.
-    if (expectedGen && (expectedGen != ST.startGeneration || ST.running || ST.startWorkers > 0 || ST.mouseCalActive)) {
+    if ((expectedGen && (expectedGen != ST.startGeneration || ST.running || ST.startWorkers > 0 || ST.mouseCalActive))
+        || (expectedHwnd && (ST.macroRec || ST.macroCountdown || ST.pickActive || ST.stopActionKind != ""))) {
         Critical(prev)
         return
     }
@@ -14337,10 +14385,7 @@ OnStart(expectedGen := 0, *) {
     Flash("Подготовка запуска · " CFG.hkStart " — стоп", 2000)
     if !StartPermit(startGen)
         return
-    ApplyToggles()
-    if !StartPermit(startGen)
-        return
-    hwnd := GetGameWindow()
+    target := FindGameWindowCandidate(), hwnd := target.hwnd
     if !StartPermit(startGen)
         return
     if !hwnd {
@@ -14348,6 +14393,11 @@ OnStart(expectedGen := 0, *) {
         Log("[!] старт отменён: окно не найдено")
         return
     }
+    if (expectedHwnd && (hwnd != expectedHwnd || DllCall("user32\IsIconic", "Ptr", hwnd, "Int"))) {
+        Flash("Окно изменилось — проверьте состояние и запустите снова", 2400)
+        return
+    }
+    ST.cloudTarget := target.cloud
     if !A_IsAdmin
         Log("[!] Скрипт запущен БЕЗ прав администратора. Fortnite часто не принимает"
             . " нажатия от обычного процесса — если бот стоит на месте, перезапустите"
@@ -14355,7 +14405,7 @@ OnStart(expectedGen := 0, *) {
     if CFG.dryRun {
         Log("[i] подготовка запуска (DryRun: только логи)")
         Log("[i] DryRun включён: анализ кадров и запись журнала без клавиш или кликов."
-            . " Переключатель «Только проверка (DryRun)» находится на странице «Сеанс».")
+            . " Переключатель «Проверка без ввода (DryRun)» находится на странице «Сеанс».")
         Flash("DryRun: только журнал, клавиши не нажимаются", 2500)
     } else {
         Log("[i] подготовка запуска (боевой режим)")
@@ -14480,9 +14530,15 @@ OnStart(expectedGen := 0, *) {
 }
 
 ; Снять паузу после ручной отмены подбора и снова искать матч.
-OnResumeQueue(*) {
+OnResumeQueue(expectedGen := 0) {
     global ST
+    prev := Critical("On")
+    if (expectedGen && (expectedGen != ST.startGeneration || !ST.running || ST.paused || ST.startWorkers || ST.stopWorkers || ST.mouseCalActive)) {
+        Critical(prev)
+        return
+    }
     if !ST.cancelHold {
+        Critical(prev)
         Flash("Бот и так ищет матч", 1800)
         Log("[i] «Продолжить»: паузы после отмены нет")
         return
@@ -14491,15 +14547,22 @@ OnResumeQueue(*) {
     ST.queuePending := false, ST.queueSeen := false, ST.leftQueueT := 0
     ST.queueTries := 0
     ST.lastQueueT := 0
-    Log("[игрок] «Продолжить» — возвращаюсь к поиску матча")
-    Flash("Продолжаю: жму «Играть»", 2500)
+    Critical(prev)
+    Log("[игрок] «Возобновить очередь» — возвращаюсь к поиску матча")
+    Flash("Очередь возобновлена · жду подходящий кадр", 2500)
     UpdateStatus()
 }
 
-OnPause(*) {
+OnPause(expectedAction := "", expectedGen := 0) {
     global ST
     ; Пауза, её очистка и повторный запуск не должны пересекаться.
     prev := Critical("On")
+    if (expectedGen && (expectedGen != ST.startGeneration || ST.startWorkers || ST.stopWorkers
+        || (expectedAction = "mouse" ? !ST.mouseCalActive
+            : (ST.mouseCalActive || !ST.running || ST.paused != (expectedAction = "resume"))))) {
+        Critical(prev)
+        return
+    }
     if ST.mouseCalActive {
         ST.mouseCalCancel := true, ST.mouseCalResumePaused := true
         Critical(prev)
@@ -14681,6 +14744,8 @@ ShowGui() {
         if (!UI.visible) {
             UI.gui.Show(UI.mainSize)
             UI.visible := true
+            if UI.panel
+                UI.panel.windowAt := 0
             UpdateUiStatus()
             RefreshLog()
             if (UI.panel && UI.panel.view = "finds")
@@ -16022,17 +16087,42 @@ OnApplyKeys(*) {
     Flash(result, 4000)
 }
 
+CanChangeDryRun() {
+    global ST
+    return !ST.startWorkers && !ST.stopWorkers && !ST.mouseCalActive && ST.stopActionKind = ""
+}
+
 ToggleDry(*) {
+    global CFG
+    SetDryRun(!CFG.dryRun)
+}
+
+SetDryRun(enabled) {
     global CFG, ST
-    if (ST.running && !ST.paused && !ST.mouseCalActive)
-        OnPause()
-    CFG.dryRun := !CFG.dryRun
+    if (CFG.dryRun = enabled)
+        return
+    if !CanChangeDryRun() {
+        SyncTogglesFromCfg()
+        Flash("DryRun можно изменить после завершения текущего действия", 2400)
+        return
+    }
+    if (ST.running && !ST.paused)
+        OnPause("pause", ST.startGeneration)
+    prev := Critical("On")
+    try {
+        if (!CanChangeDryRun() || (ST.running && !ST.paused)) {
+            SyncTogglesFromCfg()
+            return
+        }
+        CFG.dryRun := enabled
+    } finally Critical(prev)
     SyncTogglesFromCfg()
     Log(CFG.dryRun ? "DryRun ВКЛ (только журнал)" : "DryRun ВЫКЛ")
-    SaveSettings()
+    saved := PanelSavePreference("mode", Map("dryRun", CFG.dryRun ? 1 : 0))
     mode := CFG.dryRun ? "DryRun: ВКЛ" : "DryRun: ВЫКЛ"
-    Flash(mode (ST.running && ST.paused ? " · снимите паузу вручную" : ""), 2500)
-    UpdateStatus()
+    if saved
+        Flash(mode (ST.running && ST.paused ? " · продолжите вручную" : ""), 2500)
+    UpdateUiStatus()
 }
 
 ToggleGui(*) {

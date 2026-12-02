@@ -30,6 +30,13 @@ RunPanelTests() {
         IniWrite("queue", CFG.iniFile, "mode", "botMode")
         IniWrite(1, CFG.iniFile, "mode", "dryRun")
         IniWrite(1, CFG.iniFile, "mode", "teamSafe")
+        IniWrite(1, CFG.iniFile, "mode", "squadAutoLeave")
+        IniWrite(1, CFG.iniFile, "mode", "bg")
+        IniWrite(1, CFG.iniFile, "mode", "smartRestore")
+        IniWrite(1600, CFG.iniFile, "coords", "coordRefW")
+        IniWrite(900, CFG.iniFile, "coords", "coordRefH")
+        IniWrite("0.13753", CFG.iniFile, "coords", "playNormX")
+        IniWrite("не менять", CFG.iniFile, "legacy", "keep")
         IniWrite(17, CFG.iniFile, "afk", "matchMaxMin")
         IniWrite(25, CFG.iniFile, "afk", "lobbyDelaySec")
         IniWrite(75.5, CFG.iniFile, "afk", "stopAfterMin")
@@ -135,7 +142,8 @@ TestPanelWindows(folder) {
         UI.panel.windowAt := 0
         UpdateUiStatus()
         PanelCheck(GameWindowCount() = 0 && !FindGameWindowCandidate().hwnd && !GetGameWindow()
-            && InStr(UI.panel.windowTitle.Value, "не найдено"), "лаунчер не считается Fortnite ни для запуска, ни для обзора")
+            && UI.panel.windowTitle.Value = "Ожидаю Fortnite" && !UI.btnStart.Enabled && PanelIsVisible(UI.panel.homeCheck)
+            , "лаунчер не считается Fortnite, запуск не предложен")
 
         Run('"' A_AhkPath '" /ErrorStdOut=UTF-8 "' A_ScriptFullPath '" --window-fixture "' title ' F"', , , &gamePid)
         game := WinWait("ahk_class AutoHotkeyGUI ahk_pid " gamePid, , 5)
@@ -150,26 +158,35 @@ TestPanelWindows(folder) {
         WinGetClientPos(, , &width, &height, "ahk_id " game)
         PanelCheck(InStr(UI.panel.windowTitle.Value, "вне фокуса") && InStr(UI.panel.windowHint.Value, "Для DryRun")
             && InStr(BuildStartupReport(), "найдено, " width " × " height " · вне фокуса"), "DryRun не путает чужой фокус с отсутствием окна")
+        PanelCheck(UI.btnStart.Enabled && UI.btnStart.Text = "Начать проверку" && !PanelIsVisible(UI.panel.homeCheck)
+            , "вне фокуса найденного окна можно начать DryRun")
+        ; За время кеша выбран другой HWND. Клик не запускает рабочие таймеры.
+        UI.panel.actionHwnd := launcher
+        PanelClick(UI.btnStart)
+        PanelCheck(!ST.running && !ST.hwnd && UI.panel.actionHwnd = game, "запуск по устаревшей цели отклонён")
         CFG.dryRun := false, CFG.bgMode := false, CFG.smartRestore := false
         UpdateUiStatus()
-        PanelCheck(InStr(UI.panel.windowHint.Value, "Переключитесь в игру"), "с обычным вводом подсказывает сменить окно")
+        PanelCheck(InStr(UI.panel.windowHint.Value, "затем переключитесь в Fortnite") && UI.btnStart.Text = "Запустить сеанс"
+            , "с обычным вводом предупреждает о фокусе, не активируя игру")
         CFG.bgMode := true
         UpdateUiStatus()
-        PanelCheck(InStr(UI.panel.windowHint.Value, "Фоновые клавиши") && InStr(UI.panel.windowHint.Value, "мыши"), "фон не обещает управление мышью")
+        PanelCheck(InStr(UI.panel.windowHint.Value, "Клавиши могут работать в фоне") && InStr(UI.panel.windowHint.Value, "мыши"), "фон не обещает управление мышью")
         CFG.bgMode := false, CFG.smartRestore := true
         UpdateUiStatus()
-        PanelCheck(InStr(UI.panel.windowHint.Value, "кликами меню"), "умный фон не обещает управление в матче")
+        PanelCheck(InStr(UI.panel.windowHint.Value, "Для клика в меню"), "умный фон не обещает управление в матче")
         WinActivate("ahk_id " game)
         PanelCheck(WinWaitActive("ahk_id " game, , 2), "фокус у тестового окна")
         UpdateUiStatus()
         PanelCheck(InStr(UI.panel.windowTitle.Value, "в фокусе"), "возврат фокуса отображается без пересъёмки")
+        CheckPanelCaptureHint(game)
         WinMinimize("ahk_id " game)
         minimizeDeadline := A_TickCount + 1000
         while (WinGetMinMax("ahk_id " game) != -1 && A_TickCount < minimizeDeadline)
             Sleep(20)
         UpdateUiStatus()
         PanelCheck(InStr(UI.panel.windowTitle.Value, "свёрнуто") && InStr(BuildStartupReport(), "Окно Fortnite: свёрнуто")
-            && !PanelClientPreview(), "свёрнутое окно отличаем от закрытого")
+            && !PanelClientPreview() && UI.btnStart.Text = "Разверните Fortnite" && !UI.btnStart.Enabled
+            , "у свёрнутого окна свой следующий шаг, а не запуск")
         PanelCheck(ST.cloudTarget = "предыдущая цель цикла" && ST.inputEpoch = epoch && !ST.hwnd && !ST.captureSeq && !ST.held.Count
             , "отображение состояния и сводка не меняют цель, захват или ввод")
     } finally {
@@ -180,6 +197,35 @@ TestPanelWindows(folder) {
         CFG.winTitle := prevTitle, CFG.winExe := prevExe, CFG.dryRun := dry, CFG.bgMode := bg, CFG.smartRestore := smart
         ST.cloudTarget := cloud
         UI.panel.windowAt := 0
+        UpdateUiStatus()
+    }
+}
+
+CheckPanelCaptureHint(game) {
+    global CFG, ST, UI
+    p := UI.panel, started := ST.startedAt
+    try {
+        now := A_TickCount
+        ST.running := true, ST.hwnd := game, ST.startedAt := now - 5000
+        ST.gameHungAt := now
+        UpdateUiStatus()
+        PanelCheck(InStr(p.windowTitle.Value, "нет ответа") && UI.btnStart.Text = "Пауза" && PanelIsVisible(p.homeCheck)
+            , "ожидание ответа не скрывает остановку или паузу")
+        ST.gameHungAt := 0
+        ST.tickProfile := {at:now, totalMs:0, outcome:"кадр недоступен"
+            , captureContext:{hwnd:game, focused:true, dry:CFG.dryRun, mode:CFG.botMode}}
+        UpdateUiStatus()
+        PanelCheck(InStr(p.windowTitle.Value, "Не получен кадр") && PanelIsVisible(p.homeCheck)
+            , "свежая ошибка кадра показана отдельно от фокуса")
+        ST.tickProfile.captureContext.dry := !CFG.dryRun
+        UpdateUiStatus()
+        PanelCheck(!PanelIsVisible(p.homeCheck), "замер другого режима не показывается")
+        ST.tickProfile.captureContext.dry := CFG.dryRun
+        ST.tickProfile.at := now - 2500
+        UpdateUiStatus()
+        PanelCheck(!PanelIsVisible(p.homeCheck) && InStr(p.windowTitle.Value, "в фокусе"), "старая ошибка кадра не выдаётся за текущую")
+    } finally {
+        ST.running := false, ST.hwnd := 0, ST.startedAt := started, ST.gameHungAt := 0, ST.tickProfile := 0
         UpdateUiStatus()
     }
 }
@@ -201,12 +247,12 @@ TestPanelNavigation() {
     global CFG, ST, UI
     p := UI.panel
     PanelCheck(UI.visible && p.view = "home" && p.heading.Value = "Сеанс" && PanelIsVisible(UI.ddMode), "главный экран сеанса")
-    PanelCheck(UI.ddMode.Value = 2 && UI.cbDry.Value && UI.cbTeam.Value && InStr(p.startKey.Value, "F10")
+    PanelCheck(UI.ddMode.Value = 2 && UI.cbDry.Value && CFG.teamSafe && InStr(p.startKey.Value, "F10")
         , "режим, проверка, защита команды и переназначенная клавиша из старого INI")
-    for control in [UI.logEdit, UI.findingsEdit, UI.btnCheck, p.coordPick, p.themes["dark"], p.resetFinds, UI.btnBypass]
+    for control in [UI.logEdit, UI.findingsEdit, UI.btnCheck, p.coordPick, p.themeChoice, p.resetFinds, UI.btnBypass]
         PanelCheck(!PanelIsVisible(control), "на первом экране нет вторичных действий и настроек")
-    PanelCheck(PanelIsVisible(UI.btnStart) && PanelIsVisible(UI.btnEmergency) && UI.btnStart.Text = "Начать проверку"
-        && InStr(p.inputLabel.Value, "не отправляются"), "одна кнопка запуска и явный режим проверки")
+    PanelCheck(PanelIsVisible(UI.btnStart) && PanelIsVisible(UI.btnEmergency) && UI.btnStart.Text = "Жду окно Fortnite"
+        && !UI.btnStart.Enabled && InStr(p.inputLabel.Value, "не отправляются"), "один следующий шаг и явный DryRun")
     WinGetClientPos(, , &w, &h, "ahk_id " UI.gui.Hwnd)
     PanelCheck(Abs(w - Round(p.w * p.scale)) <= 1 && Abs(h - Round(p.h * p.scale)) <= 1, "размер клиента соответствует DPI")
     WinGetPos(, , &outerW, &outerH, "ahk_id " UI.gui.Hwnd)
@@ -224,13 +270,13 @@ TestPanelNavigation() {
     UpdateUiStatus()
     PanelCheck(UI.logEdit.Value = "" && !PanelIsVisible(UI.logEdit), "скрытый журнал не рисуется")
     PanelPress(p.nav["settings"], 0x20)
-    PanelCheck(p.view = "settings" && !PanelIsVisible(UI.ddMode) && PanelIsVisible(p.themes["dark"])
-        && PanelIsVisible(UI.btnEmergency) && !PanelIsVisible(p.coordPick) && Number(p.timers[1].edit.Value) = CFG.matchMaxMin
-        , "клавиатурный переход в настройки: основные поля видны, координаты скрыты")
+    PanelCheck(p.view = "settings" && !PanelIsVisible(UI.ddMode) && PanelIsVisible(p.themeChoice)
+        && PanelIsVisible(UI.btnEmergency) && !PanelIsVisible(p.coordPick) && InStr(p.stopChoice.Text, "75.5 мин")
+        , "клавиатурный переход в настройки: готовые варианты и сохранённый свой лимит")
     CheckPanelPageBounds()
     PanelClick(p.advancedLink)
     PanelCheck(p.view = "advanced" && p.backSettings.Focused && PanelIsVisible(p.coordPick)
-        && !PanelIsVisible(p.timers[1].edit) && !PanelIsVisible(p.themes["dark"]), "дополнительный раздел с явным возвратом")
+        && !PanelIsVisible(p.stopChoice) && !PanelIsVisible(p.themeChoice), "дополнительный раздел с явным возвратом")
     CheckPanelPageBounds()
     for item in [[UI.btnAfk, "afkGui"], [UI.btnExt, "extGui"], [UI.btnKeys, "keyGui"]] {
         PanelClick(item[1])
@@ -238,7 +284,8 @@ TestPanelNavigation() {
         PanelCheck(dialog && PanelIsVisible(dialog), "открывается существующий диалог " item[2])
         dialog.Hide()
     }
-    PanelCheck(Number(UI.edMatchMin.Value) = CFG.matchMaxMin && UI.edStart.Value = CFG.hkStart, "диалоги читают текущую конфигурацию")
+    PanelCheck(Number(UI.edMatchMin.Value) = CFG.matchMaxMin && UI.cbTeam.Value && UI.cbSquad.Value
+        && UI.edStart.Value = CFG.hkStart, "диалоги читают текущую конфигурацию, в том числе отряд")
     PanelClick(p.backSettings)
     PanelCheck(p.view = "settings", "возврат к основным настройкам")
     PanelSelectView("startup")
@@ -347,8 +394,9 @@ TestPanelTheme() {
     PanelCheck(CFG.panelTheme = "dark" && UI.gui.BackColor = PanelPalette("dark").canvas, "без [ui] по умолчанию тёмная тема")
     ini := CFG.iniFile, mode := IniRead(ini, "mode"), keys := IniRead(ini, "keys"), afk := IniRead(ini, "afk")
     before := CFG.Clone(), state := ST.Clone(), window := UI.gui.Hwnd
-    for theme in ["gray", "light", "dark", "gray"] {
-        PanelClick(p.themes[theme])
+    for item in [[2, "gray"], [3, "light"], [1, "dark"], [2, "gray"]] {
+        theme := item[2]
+        PanelChooseCombo(p.themeChoice, item[1])
         PanelCheck(CFG.panelTheme = theme && IniRead(ini, "ui", "theme") = theme
             && UI.gui.BackColor = PanelPalette(theme).canvas && UI.gui.Hwnd = window && p.view = "settings"
             , "тема меняется в текущем окне и сохраняется: " theme)
@@ -362,11 +410,11 @@ TestPanelTheme() {
     PanelCheck(IniRead(ini, "mode") = mode && IniRead(ini, "keys") = keys && IniRead(ini, "afk") = afk
         , "сохраняется только оформление")
     CFG.iniFile := ini "\несуществующая папка\forma.ini"
-    PanelClick(p.themes["light"])
+    PanelChooseCombo(p.themeChoice, 3)
     PanelCheck(CFG.panelTheme = "light" && InStr(UI.foot.Value, "не записалась")
         && IniRead(ini, "ui", "theme") = "gray", "при ошибке записи тема применяется, но не считается сохранённой")
     CFG.iniFile := ini
-    PanelClick(p.themes["light"])
+    PanelChooseCombo(p.themeChoice, 3)
     PanelCheck(IniRead(ini, "ui", "theme") = "light" && !p.themeWarning, "выбор той же темы повторяет запись")
     UI.gui.Destroy()
     LoadSettings()
@@ -377,47 +425,97 @@ TestPanelTheme() {
     LoadSettings()
     PanelCheck(CFG.panelTheme = "dark" && CFG.dryRun && CFG.botMode = "queue", "неизвестная тема не ломает старый INI")
     PanelSelectView("settings")
-    PanelClick(UI.panel.themes["gray"])
+    PanelChooseCombo(UI.panel.themeChoice, 2)
 }
 
 TestPanelSettings() {
     global CFG, ST, UI
     PanelSelectView("settings")
-    p := UI.panel, ini := CFG.iniFile
-    for i, value in [17, 25, 75.5, 7]
-        PanelCheck(Number(p.timers[i].edit.Value) = value, "начальное значение таймера " i)
-    configText := FileRead(ini)
-    PanelType(p.timers[2].edit, "46")
-    PanelCheck(p.timers[2].edit.Value = 46 && CFG.lobbyDelaySec = 25 && FileRead(ini) == configText
-        , "изменение поля не применяется без сохранения")
-    PanelType(p.timers[1].edit, "?")
-    PanelClick(p.saveTimers)
-    PanelCheck(CFG.matchMaxMin = 17 && CFG.lobbyDelaySec = 25 && FileRead(ini) == configText
-        && InStr(p.settingsNote.Value, "числа"), "ошибка значения отменяет все изменения")
-    PanelType(p.timers[1].edit, "17,25")
-    PanelType(p.timers[3].edit, "99.5")
-    PanelType(p.timers[4].edit, "999")
-    ST.running := true
-    UpdateUiStatus()
-    PanelCheck(!p.saveTimers.Enabled && !p.timers[1].edit.Enabled && !p.timers[3].edit.Enabled, "таймеры защищены во время сеанса")
-    OnPanelSaveTimers()
-    PanelCheck(FileRead(ini) == configText, "запрет записи работает и в обработчике")
-    ST.running := false
-    UpdateUiStatus()
-    ShowAfkSettings()
-    UI.edSquadGrace.Value := 52 ; черновик в другом диалоге
-    HideAfkSettings()
-    mode := IniRead(ini, "mode"), keys := IniRead(ini, "keys"), theme := IniRead(ini, "ui")
-    PanelClick(p.saveTimers)
-    PanelCheck(InStr(p.settingsNote.Value, "сохранены"), "подтверждение сохранения быстрых таймеров")
-    for i, value in [17.25, 46, 99.5, 500] {
-        timer := p.timers[i]
-        PanelCheck(CFG.%timer.key% = value && Number(IniRead(ini, "afk", timer.key)) = value
-            && Number(timer.edit.Value) = value && Number(UI.%timer.legacy%.Value) = value, "синхронизация таймера " timer.key)
+    p := UI.panel, ini := CFG.iniFile, configText := FileRead(ini)
+    combos := 0
+    for control in p.views["settings"] {
+        if !PanelIsVisible(control)
+            continue
+        if (control.Type = "DDL" || control.Type = "DropDownList")
+            combos += 1
+        PanelCheck(control.Type != "CheckBox" && control.Type != "Edit", "в обычных настройках нет переключателей и числовых полей")
     }
-    PanelCheck(FileRead(ini) != configText && IniRead(ini, "mode") = mode && IniRead(ini, "keys") = keys
-        && IniRead(ini, "ui") = theme && IniRead(ini, "afk", "squadGraceSec") = 43 && UI.edSquadGrace.Value = 52
-        , "сохраняются только таймеры, черновик других настроек не перезаписывается")
+    PanelCheck(combos = 3 && p.backgroundChoice.Value = 4 && p.stopChoice.Text = "Свой лимит: 75.5 мин"
+        && FileRead(ini) == configText, "три списка не переписывают сохранённый профиль при открытии")
+    keys := IniRead(ini, "keys"), mode := IniRead(ini, "mode"), afk := IniRead(ini, "afk"), theme := IniRead(ini, "ui")
+    for i in [1, 2, 3, 4, 1] {
+        PanelChooseCombo(p.backgroundChoice, i)
+        PanelCheck(PanelBackgroundChoice() = i && Number(IniRead(ini, "mode", "bg")) = !!((i - 1) & 1)
+            && Number(IniRead(ini, "mode", "smartRestore")) = !!((i - 1) & 2), "обе старые опции отображаются без потерь: " i)
+    }
+    PanelCheck(IniRead(ini, "mode", "teamSafe") = 1 && IniRead(ini, "mode", "squadAutoLeave") = 1
+        && IniRead(ini, "mode", "botMode") = "queue" && IniRead(ini, "afk") == afk, "настройка фона не меняет режим, отряд или лимит")
+    mode := IniRead(ini, "mode")
+    ST.running := true
+    try {
+        UpdateUiStatus()
+        PanelCheck(!p.backgroundChoice.Enabled && !p.stopChoice.Enabled && p.themeChoice.Enabled && InStr(p.settingsNote.Value, "Остановите сеанс")
+            , "во время сеанса меняется только тема")
+        before := FileRead(ini)
+        PanelChooseCombo(p.stopChoice, 3)
+        PanelChooseCombo(p.backgroundChoice, 4)
+        SetStopTimerPreset(240) ; Тот же обработчик использует трей.
+        PanelCheck(FileRead(ini) == before && !CFG.bgMode && !CFG.smartRestore && CFG.stopAfterMin = 75.5
+            && p.stopChoice.Text = "Свой лимит: 75.5 мин" && p.backgroundChoice.Value = 1, "защита от запоздалых событий и изменения из трея")
+    } finally {
+        ST.running := false
+        UpdateUiStatus()
+    }
+    CFG.iniFile := ini "\несуществующая папка\forma.ini"
+    try {
+        PanelChooseCombo(p.stopChoice, 2)
+        PanelCheck(CFG.stopAfterMin = 30 && InStr(UI.foot.Value, "не полностью сохранена") && IniRead(ini, "afk", "stopAfterMin") = "75.5"
+            , "ошибка записи не выдаётся за сохранение")
+    } finally CFG.iniFile := ini
+    PanelChooseCombo(p.stopChoice, 3)
+    PanelCheck(CFG.stopAfterMin = 60 && IniRead(ini, "afk", "stopAfterMin") = "60" && !p.settingsWarning
+        && IniRead(ini, "mode") == mode && IniRead(ini, "keys") == keys && IniRead(ini, "ui") == theme
+        && IniRead(ini, "afk", "matchMaxMin") = 17 && IniRead(ini, "afk", "maxRounds") = 7 && IniRead(ini, "afk", "squadGraceSec") = 43
+        , "пресет пишет только свой ключ и не трогает другие лимиты")
+
+    PanelSelectAdvanced()
+    PanelClick(UI.btnAfk)
+    PanelCheck(UI.afkTabs.Value = 1 && UI.edStopMin.Value = 60 && UI.cbTeam.Value && UI.cbSquad.Value
+        && PanelIsVisible(UI.edMatchMin) && !PanelIsVisible(UI.ddPerf) && !PanelIsVisible(UI.edPlayX), "лимиты, отряд и окно разнесены по вкладкам")
+    UI.afkTabs.Value := 2
+    PanelCheck(PanelIsVisible(UI.ddPerf) && !PanelIsVisible(UI.edMatchMin), "дополнительная вкладка окна и ЦП")
+    UI.afkTabs.Value := 3
+    PanelCheck(PanelIsVisible(UI.edPlayX) && !PanelIsVisible(UI.ddPerf) && UI.ddResPreset.Value = 5
+        && UI.edPlayX.Value = Round(0.13753 * 1600), "нештатная база координат не подменяется Full HD")
+    UI.afkTabs.Value := 1
+    before := FileRead(ini)
+    UI.edLobbySec.Value := "46", UI.edMatchMin.Value := "?"
+    OnSaveAfkSettings()
+    PanelCheck(CFG.matchMaxMin = 17 && CFG.lobbyDelaySec = 25 && FileRead(ini) == before && InStr(UI.afkResult.Value, "число")
+        , "нечисловой ввод отменяет сохранение всего диалога")
+    UI.edMatchMin.Value := "17,25", UI.edStopMin.Value := "99.5", UI.edMaxRounds.Value := "999"
+    PanelClick(UI.cbTeam)
+    PanelClick(UI.cbSquad)
+    PanelCheck(CFG.teamSafe && CFG.squadAutoLeave && FileRead(ini) == before, "флаги отряда применяются явно при сохранении")
+    ST.running := true
+    try {
+        OnSaveAfkSettings()
+        PanelCheck(FileRead(ini) == before && InStr(UI.afkResult.Value, "Остановите сеанс"), "подробные настройки нельзя применить во время сеанса")
+    } finally ST.running := false
+    OnSaveAfkSettings()
+    PanelCheck(InStr(UI.afkResult.Value, "сохранены") && !CFG.teamSafe && !CFG.squadAutoLeave
+        && IniRead(ini, "mode", "teamSafe") = 0 && IniRead(ini, "mode", "squadAutoLeave") = 0
+        , "новое местоположение переключателей не меняет ключи профиля")
+    for i, key in ["matchMaxMin", "lobbyDelaySec", "stopAfterMin", "maxRounds"] {
+        value := [17.25, 46, 99.5, 500][i]
+        PanelCheck(CFG.%key% = value && Number(IniRead(ini, "afk", key)) = value, "сохранён подробный лимит " key)
+    }
+    PanelCheck(CFG.coordRefW = 1600 && CFG.coordRefH = 900 && CFG.playNormX = 0.13753
+        && Number(IniRead(ini, "coords", "playNormX")) = 0.13753 && IniRead(ini, "legacy", "keep") = "не менять"
+        && IniRead(ini, "keys", "start") = "F10" && IniRead(ini, "ui") == theme, "неизменённые координаты и старые параметры остались в профиле")
+    HideAfkSettings()
+    PanelSelectView("settings")
+    PanelCheck(p.stopChoice.Text = "Свой лимит: 99.5 мин", "точный лимит из диалога отображается на обычной странице")
     configText := FileRead(ini)
     PanelSelectAdvanced()
     PanelChooseCombo(p.coordPick, 3)
@@ -633,43 +731,65 @@ PanelAnswerReset(answer) {
 TestPanelActions() {
     global CFG, ST, UI
     PanelSelectView("home")
+    p := UI.panel
     PanelChooseCombo(UI.ddMode, 4)
-    PanelCheck(CFG.botMode = "xp" && IniRead(CFG.iniFile, "mode", "botMode") = "xp", "выбор режима дошёл до старого обработчика")
+    PanelCheck(CFG.botMode = "xp" && IniRead(CFG.iniFile, "mode", "botMode") = "xp", "выбор режима сохраняется")
     PanelClick(UI.btnStart)
-    PanelCheck(!ST.running && InStr(FileRead(CFG.logFile, "UTF-8"), "старт отменён: окно не найдено"), "Старт отказывает без игры")
+    PanelCheck(!ST.running && !ST.startWorkers && !ST.hwnd && !UI.btnStart.Enabled, "запуск без игры не предлагается")
+
+    ST.stopActionKind := "sleep_pc", ST.stopActionLeft := 10 ; Не запускаем таймер или системное действие.
+    UpdateUiStatus()
+    PanelCheck(UI.btnStart.Text = "Отменить автостоп" && UI.btnStart.Enabled && InStr(p.scene.Value, "Сон ПК")
+        && !UI.cbDry.Enabled, "отмена отложенного действия важнее поиска окна")
+    PanelClick(UI.btnStart)
+    PanelCheck(ST.stopActionKind = "" && !UI.btnStart.Enabled && UI.cbDry.Enabled, "отмена не запускает сеанс")
+
     ST.running := true, ST.state := "GAME"
     UpdateUiStatus()
-    PanelCheck(UI.btnStart.Text = "Пауза" && PanelIsVisible(UI.btnBypass), "редкое действие видно только во время матча")
-    ST.cancelHold := true
+    PanelCheck(UI.btnStart.Text = "Пауза" && UI.btnStart.Enabled && !PanelIsVisible(UI.btnBypass)
+        && !PanelIsVisible(UI.ddMode) && PanelIsVisible(p.modeName), "при потере окна пауза есть, настройки сеанса и пропуск скрыты")
     PanelClick(UI.btnStart)
-    PanelCheck(ST.cancelHold && !ST.paused && UI.btnStart.Text = "Возобновить очередь" && !PanelIsVisible(UI.btnBypass)
-        , "команда с устаревшей надписью не исполняется и заменяется актуальной")
-    ST.cancelHold := false
-    UpdateUiStatus()
-    PanelClick(UI.btnStart)
-    PanelCheck(ST.paused && UI.btnStart.Text = "Продолжить сеанс" && !PanelIsVisible(UI.btnBypass), "пауза общего сеанса")
-    PanelClick(UI.btnStart)
-    PanelCheck(!ST.paused && UI.btnStart.Text = "Пауза", "снятие паузы")
-    PanelClick(UI.cbDry)
-    PanelCheck(!CFG.dryRun && ST.paused && InStr(UI.panel.inputLabel.Value, "может отправлять ввод")
-        , "смена DryRun видна на первом экране и требует ручного продолжения")
-    PanelClick(UI.cbDry)
-    PanelCheck(CFG.dryRun && ST.paused && InStr(UI.panel.inputLabel.Value, "не отправляются"), "DryRun восстановлен; пауза не снялась")
-    ST.cancelHold := true
-    UpdateUiStatus()
-    PanelClick(UI.btnStart)
-    PanelCheck(!ST.paused && ST.cancelHold && UI.btnStart.Text = "Возобновить очередь", "продолжение сеанса не запускает очередь автоматически")
-    PanelClick(UI.btnStart)
-    PanelCheck(!ST.cancelHold && !ST.paused, "очередь возобновляется отдельной командой")
-    PanelSelectView("settings")
-    PanelClick(UI.cbBg)
-    PanelCheck(CFG.bgMode && ST.paused && CFG.dryRun, "смена фонового ввода по-прежнему ставит на паузу")
-    PanelClick(UI.cbBg)
-    PanelCheck(!CFG.bgMode && ST.paused, "отключение фонового ввода не снимает паузу")
-    PanelClick(UI.cbTeam)
-    PanelCheck(!CFG.teamSafe && CFG.dryRun && ST.paused, "переключатель команды на вкладке настроек")
-    PanelClick(UI.cbTeam)
-    PanelCheck(CFG.teamSafe, "защита команды восстановлена")
+    PanelCheck(ST.paused && !UI.btnStart.Enabled && UI.btnStart.Text = "Жду окно Fortnite", "паузу можно поставить без окна, но не снять")
+    prevExe := CFG.winExe, pid := 0
+    try {
+        Run('"' A_AhkPath '" /ErrorStdOut=UTF-8 "' A_ScriptFullPath '" --window-fixture "FORMA — сеанс (тест)"', , , &pid)
+        game := WinWait("ahk_class AutoHotkeyGUI ahk_pid " pid, , 5)
+        PanelCheck(game, "доступно тестовое окно для продолжения")
+        CFG.winExe := "ahk_id " game
+        p.windowAt := 0
+        UpdateUiStatus()
+        PanelCheck(UI.btnStart.Enabled && UI.btnStart.Text = "Продолжить сеанс", "готовность после появления окна")
+        PanelClick(UI.btnStart)
+        PanelCheck(!ST.paused && UI.btnStart.Text = "Пауза" && PanelIsVisible(UI.btnBypass), "снятие паузы в текущем окне матча")
+        ST.cancelHold := true
+        PanelClick(UI.btnStart)
+        PanelCheck(ST.cancelHold && !ST.paused && UI.btnStart.Text = "Возобновить очередь" && !PanelIsVisible(UI.btnBypass)
+            , "запоздалый клик по кнопке паузы не возобновляет очередь")
+        ST.cancelHold := false
+        UpdateUiStatus()
+        PanelClick(UI.cbDry)
+        PanelCheck(!CFG.dryRun && ST.paused && InStr(p.inputLabel.Value, "может отправлять")
+            && IniRead(CFG.iniFile, "mode", "dryRun") = 0, "для реального ввода после DryRun нужно ручное продолжение")
+        PanelClick(UI.cbDry)
+        PanelCheck(CFG.dryRun && ST.paused && InStr(p.inputLabel.Value, "не отправляются"), "DryRun восстановлен; пауза не снялась")
+        ST.cancelHold := true
+        UpdateUiStatus()
+        PanelClick(UI.btnStart)
+        PanelCheck(!ST.paused && ST.cancelHold && UI.btnStart.Text = "Возобновить очередь", "снятие паузы не возобновляет очередь автоматически")
+        CFG.winExe := prevExe
+        PanelClick(UI.btnStart)
+        PanelCheck(ST.cancelHold && !UI.btnStart.Enabled, "после исчезновения цели запоздалый клик не возобновляет очередь")
+        CFG.winExe := "ahk_id " game
+        p.windowAt := 0
+        UpdateUiStatus()
+        PanelClick(UI.btnStart)
+        PanelCheck(!ST.cancelHold && !ST.paused, "очередь возобновляется отдельной командой")
+    } finally {
+        CFG.winExe := prevExe
+        if pid
+            try ProcessClose(pid)
+        p.windowAt := 0
+    }
     PanelSelectView("log")
     PanelClick(UI.btnEmergency)
     PanelCheck(!ST.running && UI.btnEmergency.Enabled && InStr(UI.logEdit.Value, "СТОП (аварийный стоп)")

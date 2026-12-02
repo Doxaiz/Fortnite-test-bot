@@ -69,10 +69,13 @@ TestPortableExe(source, scenario, dll) {
 
         win := "ahk_id " hwnd
         if legacy
-            CheckLoadedLegacyProfile(win, text)
-        ; Тема спрятана на отдельной странице. Кликаем только в окне тестового процесса.
+            CheckLoadedLegacyProfile(win, text, version[1], pid)
+        ; Меняем тему через нативный список только в окне тестового EXE.
         ClickPortableButton(win, "Настройки")
-        ClickPortableButton(win, "Светлая")
+        selection := FindPortableChoice(win, "Светлая")
+        SendMessage(0x14E, selection.index, 0, , "ahk_id " selection.hwnd) ; CB_SETCURSEL
+        id := DllCall("user32\GetDlgCtrlID", "Ptr", selection.hwnd, "Int")
+        PostMessage(0x111, 0x10000 | id, selection.hwnd, , win) ; WM_COMMAND / CBN_SELCHANGE
         deadline := A_TickCount + 4000
         while (A_TickCount < deadline && IniRead(ini, "ui", "theme", "") != "light")
             Sleep(80)
@@ -136,6 +139,8 @@ SeedLegacyProfile(folder, ini, logPath) {
         , ["keys", "start", "F10"], ["keys", "dry", "^F9"], ["keys", "menu", "^F1"]
         , ["afk", "matchMaxMin", "17.25"], ["afk", "lobbyDelaySec", "37"], ["afk", "stopAfterMin", "77.5"]
         , ["afk", "maxRounds", "13"], ["afk", "macroInQueue", "0"]
+        , ["mode", "teamSafe", "1"], ["mode", "squadAutoLeave", "1"], ["mode", "bg", "1"], ["mode", "smartRestore", "1"]
+        , ["coords", "coordRefW", "1600"], ["coords", "coordRefH", "900"], ["coords", "playNormX", "0.13753"]
         , ["stats", "totalRounds", "43"], ["stats", "totalRuntimeSec", "90061"], ["stats", "totalTokens", "7"]
         , ["stats", "totalChests", "121"], ["legacy", "keep", "forma-upgrade-fixture"]]
     for setting in settings
@@ -151,14 +156,24 @@ SeedLegacyProfile(folder, ini, logPath) {
     return {ini:settings, log:FileRead(logPath, "UTF-8"), files:files}
 }
 
-CheckLoadedLegacyProfile(win, text) {
+CheckLoadedLegacyProfile(win, text, version, pid) {
     for required in ["режим: AFK-очередь (цикл матчей)", "старт/стоп F10 · DryRun ^F9", "меню ^F1 ·"
         , "Накопительная статистика: раундов 43 · наработка 1 д 1 ч 1 м · жетонов 7 · [E] 121 ("
         , "Загружен пользовательский маршрут macro.txt: 1 шагов"]
         PortableCheck(InStr(text, required), "Прежние данные не загружены: " required)
     ClickPortableButton(win, "Настройки")
+    stop := FindPortableChoice(win, "Свой лимит: 77.5 мин")
+    bg := FindPortableChoice(win, "Клавиши и клики меню")
+    for selection in [stop, bg]
+        PortableCheck(SendMessage(0x147, 0, 0, , "ahk_id " selection.hwnd) = selection.index, "список не отобразил значение старого профиля")
+    ClickPortableButton(win, "Дополнительные настройки  ›")
+    ClickPortableButton(win, "Матчи и лимиты…")
+    dialog := WinWait("FORMA v" version " — дополнительные настройки ahk_pid " pid, , 4)
+    PortableCheck(dialog, "не открылся диалог с точными лимитами")
     for value in ["17.25", "37", "77.5", "13"]
-        WaitForPortableText(win, value, true)
+        WaitForPortableText("ahk_id " dialog, value, true)
+    PostMessage(0x10, 0, 0, , "ahk_id " dialog) ; WM_CLOSE: скрываем только дочерний диалог.
+    PortableCheck(WinWaitClose("ahk_id " dialog, , 4), "диалог не скрылся")
     ClickPortableButton(win, "Находки")
     WaitForPortableText(win, "Всего: 7", true)
     WaitForPortableText(win, "Старая находка FORMA (тест)")
@@ -189,6 +204,22 @@ ClickPortableButton(win, caption) {
     WinActivate(win)
     button := ControlGetHwnd(caption, win)
     SendMessage(0xF5, 0, 0, , "ahk_id " button) ; BM_CLICK
+}
+
+FindPortableChoice(win, label) {
+    deadline := A_TickCount + 4000
+    while (A_TickCount < deadline) {
+        for control in WinGetControlsHwnd(win) {
+            target := "ahk_id " control
+            if (WinGetClass(target) != "ComboBox" || !DllCall("user32\IsWindowVisible", "Ptr", control, "Int"))
+                continue
+            index := SendMessage(0x158, -1, StrPtr(label), , target) ; CB_FINDSTRINGEXACT
+            if (index >= 0 && index < SendMessage(0x146, 0, 0, , target))
+                return {hwnd:control, index:index}
+        }
+        Sleep(80)
+    }
+    throw Error("Нет видимого списка с пунктом: " label)
 }
 
 WaitForPortableText(win, expected, exact := false) {
