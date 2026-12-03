@@ -172,6 +172,7 @@ CheckLoadedLegacyProfile(win, text, version, pid, ini) {
     bg := FindPortableChoice(win, "Клавиши и клики меню")
     for selection in [stop, bg]
         PortableCheck(SendMessage(0x147, 0, 0, , "ahk_id " selection.hwnd) = selection.index, "список не отобразил значение старого профиля")
+    CheckPortableSettingFinder(win, version, pid, ini)
     ClickPortableButton(win, "Дополнительные настройки  ›")
     WaitForPortableText(win, "Матчи и лимиты…", true)
     ClickPortableButton(win, "Матчи и лимиты…")
@@ -204,6 +205,35 @@ CheckLoadedLegacyProfile(win, text, version, pid, ini) {
     HidePortableDialog(extra)
     CheckPortableShortcuts(win, pid, ini)
     CheckPortableFindings(win, ini)
+}
+
+CheckPortableSettingFinder(win, version, pid, ini) {
+    savedIni := FileRead(ini)
+    ClickPortableButton(win, "Найти настройку…")
+    WaitForPortableText(win, "Поиск настроек", true)
+    WaitForPortableText(win, "Найдено разделов: 10", true)
+    search := FindVisiblePortableControl(win, "Edit")
+    results := FindVisiblePortableControl(win, "ListBox")
+    ControlSetText("ПРОФИЛЬ cpu", search)
+    WaitForPortableText(win, "Найдено разделов: 1", true)
+    PortableCheck(SendMessage(0x18B, 0, 0, , "ahk_id " results) = 1, "поиск в EXE находит вкладку по словам и синониму") ; LB_GETCOUNT
+    ClickPortableButton(win, "Открыть раздел")
+    dialog := WinWait("FORMA v" version " — дополнительные настройки ahk_pid " pid, , 4)
+    PortableCheck(dialog, "поиск не открыл диалог дополнительных настроек")
+    WaitForPortableText("ahk_id " dialog, "Сохранить параметры окна", true)
+    FindPortableChoice("ahk_id " dialog, "Сбалансированный (85 мс)")
+    HidePortableDialog(dialog)
+    PortableCheck(ControlGetText(search) == "ПРОФИЛЬ cpu", "закрытие вкладки оставляет запрос")
+    ControlSetText("вебхук", search)
+    WaitForPortableText(win, "Адрес вебхука, события")
+    ClickPortableButton(win, "Открыть раздел")
+    extra := WinWait("FORMA v" version " — XP, маршрут и Discord ahk_pid " pid, , 4)
+    PortableCheck(extra, "поиск не открыл инструменты XP, маршрута и Discord")
+    WaitForPortableText("ahk_id " extra, "Сохранить уведомления", true)
+    HidePortableDialog(extra)
+    ClickPortableButton(win, "‹  К настройкам")
+    WaitForPortableText(win, "Когда игра не в фокусе", true)
+    PortableCheck(FileRead(ini) == savedIni, "переходы из поиска не меняют старый профиль")
 }
 
 CheckPortableFindings(win, ini) {
@@ -412,8 +442,18 @@ CheckPortableLog(text) {
 
 ClickPortableButton(win, caption) {
     WinActivate(win)
-    button := ControlGetHwnd(caption, win)
+    button := FindVisiblePortableControl(win, "Button", caption)
     SendMessage(0xF5, 0, 0, , "ahk_id " button) ; BM_CLICK
+}
+
+FindVisiblePortableControl(win, className, caption := "") {
+    ; Разные страницы могут иметь кнопки с одинаковой подписью.
+    for control in WinGetControlsHwnd(win) {
+        if (WinGetClass("ahk_id " control) = className && DllCall("user32\IsWindowVisible", "Ptr", control, "Int")
+            && (caption = "" || ControlGetText(control) == caption))
+            return control
+    }
+    throw Error("Нет видимого элемента " className " «" caption "»")
 }
 
 ChoosePortableOption(win, label) {

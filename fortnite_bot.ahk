@@ -12148,7 +12148,7 @@ PanelFillDc(dc, rect, color) {
 
 PanelNavView(view) {
     switch view {
-        case "advanced", "coords": return "settings"
+        case "advanced", "coords", "settingSearch": return "settings"
         case "report": return "startup"
         default: return view
     }
@@ -12333,7 +12333,7 @@ PanelBackdrop() {
         case "startup":
             art.Card(180, 88, 708, 237, 12, c.card, c.line)
             art.Rect(180, 349, 708, 1, c.line)
-        case "report":
+        case "report", "settingSearch":
             art.Card(180, 132, 708, 419, 12, c.card, c.line)
         case "log", "finds":
             art.Card(180, 88, 708, 480, 12, c.card, c.line)
@@ -12373,6 +12373,8 @@ PanelGo(view) {
         return
     old := p.view
     if (old != view) {
+        if (old = "settingSearch")
+            p.settingFinder.open.Opt("-Default")
         if (old != "") {
             for control in p.views[old]
                 control.Visible := false
@@ -12384,13 +12386,19 @@ PanelGo(view) {
         PanelPut(p.heading, p.titles[view])
         for control in p.views[view]
             control.Visible := true
+        if (view = "settingSearch")
+            p.settingFinder.open.Opt("+Default")
         nav := p.nav[PanelNavView(view)]
         if (old != "")
             p.nav[PanelNavView(old)].Redraw()
         if UI.visible {
             focus := nav
             switch view {
-                case "advanced": focus := old = "coords" ? UI.btnCoords : p.backSettings
+                case "settings":
+                    if (old = "settingSearch")
+                        focus := p.settingsFind
+                case "advanced": focus := old = "coords" ? UI.btnCoords : (old = "settingSearch" ? p.advancedFind : p.backSettings)
+                case "settingSearch": focus := p.settingFinder.query
                 case "coords": focus := p.backAdvanced
                 case "report": focus := p.backStartup
             }
@@ -12404,6 +12412,8 @@ PanelGo(view) {
         RefreshPanelFindings(true)
     else if (view = "report")
         PanelPut(p.startupNote, "Без путей и содержимого журнала. Ничего не отправляется автоматически.")
+    else if (view = "settingSearch")
+        PanelRenderSettingFinder()
     UpdateUiStatus()
 }
 
@@ -12679,6 +12689,7 @@ PanelBuildSettings() {
     PanelText([200, 351, 668, 29], "Меняет только оформление панели.", 10, "norm", "muted")
 
     p.advancedLink := PanelButton([180, 430, 245, 36], "Дополнительные настройки  ›", PanelGo.Bind("advanced"), , "canvas")
+    p.settingsFind := PanelButton([437, 430, 185, 36], "Найти настройку…", PanelShowSettingFinder.Bind("settings"), , "canvas")
     PanelText([180, 476, 708, 36], "Свои лимиты, отряд, профиль ЦП, координаты и клавиши.", 10, "norm", "muted", "canvas")
     p.settingsNote := PanelText([180, 529, 708, 36], "", 10, "norm", "muted", "canvas")
 }
@@ -12687,6 +12698,7 @@ PanelBuildAdvanced() {
     global UI
     p := UI.panel, p.buildView := "advanced"
     p.backSettings := PanelButton([180, 88, 147, 31], "‹  Настройки", PanelGo.Bind("settings"), , "canvas")
+    p.advancedFind := PanelButton([703, 88, 185, 31], "Найти настройку…", PanelShowSettingFinder.Bind("advanced"), , "canvas")
     for i, task in [["btnAfk", "Матчи и лимиты…", "Свои таймеры, очередь, действия после матча и отряд.", ShowAfkSettings.Bind(1)]
         , ["btnWindow", "Окно и ЦП…", "Нагрузка, облачная игра, мини-HUD и спящий режим.", ShowAfkSettings.Bind(2)]
         , ["btnCoords", "Координаты кнопок  ›", "Посмотреть точки под размер окна или изменить их.", PanelGo.Bind("coords")]
@@ -12696,6 +12708,147 @@ PanelBuildAdvanced() {
         UI.%task[1]% := PanelButton([200, y, 229, 36], task[2], task[4])
         PanelText([450, y + 2, 418, 40], task[3], 10, "norm", "muted")
     }
+}
+
+; Каталог содержит только переходы. Запрос не читает значения из профиля и не исполняет команды.
+PanelSettingTargets() {
+    return [
+        {id:"background", title:"Ввод вне фокуса", area:"Настройки", hint:"Пауза ввода, фоновые клавиши и клики меню."
+            , keys:"фон фоновый бэкграунд фокус background мышь", open:PanelFocusSetting.Bind("backgroundChoice")},
+        {id:"stop", title:"Автостоп", area:"Настройки", hint:"Готовые интервалы остановки сеанса. Точный лимит — в «Матчи и лимиты»."
+            , keys:"таймер время остановка продолжительность", open:PanelFocusSetting.Bind("stopChoice")},
+        {id:"theme", title:"Тема оформления", area:"Настройки", hint:"Тёмная, серая или светлая тема панели."
+            , keys:"цвет внешний вид интерфейс dark light theme", open:PanelFocusSetting.Bind("themeChoice")},
+        {id:"match", title:"Матчи и лимиты", area:"Дополнительные настройки", hint:"Лимиты матча, сеанса и раундов, пауза лобби, очередь, отряд и действия после автостопа."
+            , keys:"время минуты точный таймер макс раундов squad доиграть жетон закрыть сон", open:ShowAfkSettings.Bind(1)},
+        {id:"window", title:"Окно и ЦП", area:"Дополнительные настройки", hint:"Профиль нагрузки, облачная игра, мини-HUD, спящий режим и звуковые сигналы."
+            , keys:"cpu процессор производительность экономия gfn xbox luna звук захват оверлей", open:ShowAfkSettings.Bind(2)},
+        {id:"coords", title:"Координаты кнопок", area:"Дополнительные настройки", hint:"Предпросмотр точек под размер окна. Редактор открывается отдельно."
+            , keys:"x y координата разрешение размер база позиции точки", open:PanelGo.Bind("coords")},
+        {id:"xp", title:"AFK XP", area:"XP, маршрут и Discord", hint:"Действие и его интервал, сдвиг камеры и напоминание о монетах."
+            , keys:"опыт хр камера мышь лкм движение xpAction", open:ShowExtraSettingsPage.Bind(1)},
+        {id:"route", title:"Маршрут", area:"XP, маршрут и Discord", hint:"Запись и повтор маршрута для AFK-очереди."
+            , keys:"макрос macro.txt повтор запись шаги", open:ShowExtraSettingsPage.Bind(2)},
+        {id:"discord", title:"Discord", area:"XP, маршрут и Discord", hint:"Адрес вебхука, события и отдельная тестовая отправка."
+            , keys:"вебхук webhook уведомления дискорд оповещение url", open:ShowExtraSettingsPage.Bind(3)},
+        {id:"keys", title:"Горячие клавиши", area:"Дополнительные настройки", hint:"Назначение комбинаций и проверка конфликтов."
+            , keys:"хоткей хоткеи сочетание shortcut hotkey keybind клавиатура переназначение", open:ShowKeySettings}]
+}
+
+PanelFindSettings(targets, query) {
+    words := StrSplit(query, [" ", "`t"]), named := [], related := []
+    for target in targets {
+        rank := 2, context := target.hint " " target.keys
+        for word in words {
+            if (word = "" || InStr(target.title, word, "Locale"))
+                continue
+            if !InStr(context, word, "Locale") {
+                rank := 0
+                break
+            }
+            rank := 1
+        }
+        if (rank = 2)
+            named.Push(target)
+        else if (rank = 1)
+            related.Push(target)
+    }
+    named.Push(related*)
+    return named
+}
+
+PanelBuildSettingFinder() {
+    global UI
+    p := UI.panel, p.buildView := "settingSearch"
+    d := p.settingFinder := {origin:"settings", targets:PanelSettingTargets(), matches:[], loaded:false, lastQuery:""}
+    d.back := PanelButton([180, 88, 215, 31], "‹  К настройкам", PanelBackFromSettingFinder, , "canvas")
+    PanelText([200, 148, 668, 27], "Название или задача: например, «отряд», «профиль ЦП» или «вебхук».", 10, "norm", "muted", "card", "+0x200")
+    d.query := PanelAdd("Edit", [200, 183, 531, 31], "", 11, "norm", "ink", "well", "-Multi -E0x200 +Border Limit96 vSettingQuery")
+    cue := "Поиск по настройкам"
+    SendMessage(0x1501, 0, StrPtr(cue), d.query) ; EM_SETCUEBANNER
+    d.query.OnEvent("Change", PanelRenderSettingFinder)
+    d.reset := PanelButton([741, 183, 127, 31], "Сбросить поиск", PanelResetSettingFinder, , , , 9)
+    d.count := PanelText([200, 223, 668, 25], "", 9, "bold", "muted", "card", "+0x200")
+    d.list := PanelAdd("ListBox", [200, 251, 668, 204], [], 10, "norm", "ink", "well", "-E0x200 +Border +0x100 vSettingResults")
+    d.list.OnEvent("Change", PanelDescribeSettingResult)
+    d.list.OnEvent("DoubleClick", PanelInvoke.Bind(PanelOpenSettingResult))
+    d.hint := PanelText([200, 467, 668, 33], "", 10, "norm", "muted")
+    ; Обычная кнопка Win32 поддерживает Enter; Default включаем только на этой странице.
+    d.open := PanelAdd("Button", [200, 507, 172, 32], "Открыть раздел", 10, "bold", "Default", "", "vSettingOpen")
+    d.open.OnEvent("Click", PanelInvoke.Bind(PanelOpenSettingResult))
+    PanelText([387, 507, 481, 32], "Только переход. Настройки не применяются.", 9, "norm", "muted", "card", "+0x200")
+}
+
+PanelShowSettingFinder(origin) {
+    global UI
+    p := UI.panel
+    if (!p || p.view != origin)
+        return
+    d := p.settingFinder, d.origin := origin
+    d.back.Text := origin = "advanced" ? "‹  К дополнительным" : "‹  К настройкам"
+    PanelGo("settingSearch")
+}
+
+PanelBackFromSettingFinder() {
+    global UI
+    if (UI.panel && UI.panel.view = "settingSearch")
+        PanelGo(UI.panel.settingFinder.origin)
+}
+
+PanelResetSettingFinder() {
+    global UI
+    if (!UI.panel || UI.panel.view != "settingSearch")
+        return
+    d := UI.panel.settingFinder, d.query.Value := ""
+    PanelRenderSettingFinder()
+    d.query.Focus()
+}
+
+PanelRenderSettingFinder(*) {
+    global UI
+    if (!UI.panel || UI.panel.view != "settingSearch")
+        return
+    d := UI.panel.settingFinder, query := d.query.Value
+    if (d.loaded && d.lastQuery == query)
+        return
+    matches := PanelFindSettings(d.targets, query), labels := []
+    for target in matches
+        labels.Push(target.title "  ·  " target.area)
+    d.list.Delete()
+    d.matches := matches, d.lastQuery := query, d.loaded := true
+    if labels.Length {
+        d.list.Add(labels)
+        d.list.Value := 1
+    }
+    d.reset.Enabled := query != ""
+    PanelPut(d.count, matches.Length ? "Найдено разделов: " matches.Length : "Ничего не найдено")
+    PanelDescribeSettingResult()
+}
+
+PanelDescribeSettingResult(*) {
+    global UI
+    if (!UI.panel || UI.panel.view != "settingSearch")
+        return
+    d := UI.panel.settingFinder, row := d.list.Value
+    d.open.Enabled := row > 0
+    PanelPut(d.hint, row ? d.matches[row].hint : "Попробуйте другое слово или сбросьте поиск, чтобы увидеть все разделы.")
+}
+
+PanelOpenSettingResult() {
+    global UI
+    if (!UI.panel || UI.panel.view != "settingSearch")
+        return
+    d := UI.panel.settingFinder, row := d.list.Value
+    if (row > 0 && row <= d.matches.Length)
+        d.matches[row].open.Call()
+}
+
+PanelFocusSetting(control) {
+    global UI
+    PanelGo("settings")
+    target := UI.panel.%control%
+    if (UI.visible && target.Enabled)
+        target.Focus()
 }
 
 PanelBuildCoords() {
@@ -13130,9 +13283,10 @@ BuildGui() {
     UI.gui := g, UI.visible := false, UI.status := 0
     UI.mainSize := "w" Round(w * scale) " h" Round(h * scale)
     p := {gui:g, w:w, h:h, scale:scale, colors:PanelPalette(CFG.panelTheme), view:"", buildView:"", token:0, gdiModule:0
-        , views:Map("home", [], "log", [], "settings", [], "advanced", [], "coords", [], "finds", [], "startup", [], "report", [])
+        , views:Map("home", [], "log", [], "settings", [], "advanced", [], "settingSearch", [], "coords", [], "finds", [], "startup", [], "report", [])
         , titles:Map("home", "Сеанс", "log", "Журнал", "settings", "Настройки", "advanced", "Дополнительно"
-            , "coords", "Координаты кнопок", "finds", "Находки", "startup", "Проверка запуска", "report", "Сводка запуска")
+            , "settingSearch", "Поиск настроек", "coords", "Координаты кнопок", "finds", "Находки"
+            , "startup", "Проверка запуска", "report", "Сводка запуска")
         , nav:Map(), paint:[], buttons:Map(), values:Map(), coordValues:[], stopValues:[], stopLoaded:-1
         , customSize:0, themeWarning:"", settingsWarning:""
         , windowAt:0, windowTarget:0, actionKey:"", actionHwnd:0, actionGeneration:0
@@ -13148,6 +13302,7 @@ BuildGui() {
     PanelBuildLog()
     PanelBuildSettings()
     PanelBuildAdvanced()
+    PanelBuildSettingFinder()
     PanelBuildCoords()
     PanelBuildFinds()
     PanelBuildStartup()
@@ -13960,16 +14115,19 @@ CoordPickTick(pick) {
 }
 
 ; Дополнительные инструменты: одна задача за раз, с отдельным сохранением.
-ShowExtraSettings(*) {
+ShowExtraSettings(*) => ShowExtraSettingsPage()
+
+ShowExtraSettingsPage(page := 0) {
     global CFG, ST, UI
     if !UI.extra
         BuildExtraSettings()
     d := UI.extra
     if !d.open {
         d.open := true
-        d.tabs.Value := (CFG.botMode = "queue" || ST.macroRec || ST.macroRecordAt) ? 2 : 1
+        d.tabs.Value := page ? page : ((CFG.botMode = "queue" || ST.macroRec || ST.macroRecordAt) ? 2 : 1)
         SyncExtraFields()
-    }
+    } else if page
+        d.tabs.Value := page
     d.gui.Show("w592 h418")
     RefreshExtraSettings()
 }

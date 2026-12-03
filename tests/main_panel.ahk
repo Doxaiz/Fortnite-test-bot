@@ -64,7 +64,7 @@ RunPanelTests() {
         FileAppend("DPI: " A_ScreenDPI " · scale: " UI.panel.scale "`n", "*", "UTF-8-RAW")
         TestPanelWindows(folder)
         FileAppend("OK: TestPanelWindows`n", "*", "UTF-8-RAW")
-        for test in [TestPanelNavigation, TestPanelJournal, TestPanelJournalReview, TestPanelTheme, TestPanelSettings, TestPanelAfkIsolation, TestPanelCoordinates
+        for test in [TestPanelNavigation, TestPanelJournal, TestPanelJournalReview, TestPanelTheme, TestPanelSettings, TestPanelSettingFinder, TestPanelAfkIsolation, TestPanelCoordinates
             , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelExtraXp, TestPanelExtraRoute, TestPanelExtraDiscord, TestPanelShortcuts
             , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelFindingSearch, TestPanelActions, TestPanelStartupReport, TestPanelStartupProbe
             , TestPanelFallback, TestPanelShortcutRegistrations] {
@@ -635,6 +635,90 @@ TestPanelSettings() {
     HideAfkSettings()
     PanelSelectView("settings")
     PanelCheck(p.stopChoice.Text = "Свой лимит: 99.5 мин", "точный лимит из диалога отображается на обычной странице")
+}
+
+TestPanelSettingFinder() {
+    global CFG, ST, UI
+    PanelSelectView("settings")
+    p := UI.panel, d := p.settingFinder, ini := FileRead(CFG.iniFile)
+    epoch := ST.inputEpoch, capture := ST.captureSeq, log := FileRead(CFG.logFile, "UTF-8")
+    nativeDefault := SendMessage(0x400, 0, 0, , "ahk_id " UI.gui.Hwnd) ; DM_GETDEFID
+    PanelPress(p.settingsFind, 0x20)
+    PanelCheck(p.view = "settingSearch" && p.heading.Value = "Поиск настроек" && d.query.Focused
+        && d.matches.Length = 10 && d.list.Value = 1 && !d.reset.Enabled && PanelIsVisible(UI.btnEmergency)
+        && !PanelIsVisible(p.themeChoice) && !PanelIsVisible(p.advancedLink), "пустой поиск показывает только каталог и сохраняет аварийный стоп")
+    CheckPanelPageBounds()
+    openId := DllCall("user32\GetDlgCtrlID", "Ptr", d.open.Hwnd, "Int")
+    PanelCheck(SendMessage(0x400, 0, 0, , "ahk_id " UI.gui.Hwnd) = (0x534B << 16 | openId), "Enter привязан к открытию только на странице поиска")
+    PanelType(d.query, "Ctrl+Alt+Q")
+    PanelCheck(!d.matches.Length && !d.list.Value && !d.open.Enabled && d.count.Value = "Ничего не найдено"
+        && InStr(d.hint.Value, "Попробуйте"), "запрос не является командой или хоткеем")
+    PanelClick(d.reset)
+    PanelCheck(d.query.Value == "" && d.query.Focused && d.matches.Length = 10 && d.open.Enabled, "сброс выводит все разделы")
+    PanelPress(d.list, 0x28) ; VK_DOWN в нативном списке
+    PanelCheck(d.list.Value = 2 && InStr(d.hint.Value, "интервалы"), "стрелки выбирают результат и показывают его описание")
+    PanelType(d.query, " `tАВТОСТОП  ")
+    PanelCheck(d.matches.Length = 2 && d.matches[1].id = "stop" && d.matches[2].id = "match" && d.list.Value = 1
+        , "совпадение в названии выше совпадения в пояснении; пробелы и регистр не мешают")
+    d.query.Focus()
+    PostMessage(0x100, 0x0D, 0x1C0001, d.query) ; Enter через диспетчер диалога, без глобального нажатия.
+    PostMessage(0x101, 0x0D, 0xC01C0001, d.query)
+    Sleep(90)
+    PanelCheck(p.view = "settings" && p.stopChoice.Focused && SendMessage(0x400, 0, 0, , "ahk_id " UI.gui.Hwnd) = nativeDefault
+        , "Enter открывает выбранную настройку и не остаётся действием по умолчанию на других страницах")
+    PanelClick(p.settingsFind)
+    PanelCheck(d.query.Value == " `tАВТОСТОП  " && d.query.Focused, "возврат сохраняет запрос без записи в профиль")
+    PanelClick(d.back)
+    PanelCheck(p.view = "settings" && p.settingsFind.Focused, "назад возвращает фокус к кнопке поиска")
+    PanelClick(p.advancedLink)
+    PanelClick(p.advancedFind)
+    PanelClick(d.back)
+    PanelCheck(p.view = "advanced" && p.advancedFind.Focused, "из дополнительных настроек возвращается туда же")
+    PanelClick(p.advancedFind)
+    PanelType(d.query, "ЦП   ПРОФИЛЬ")
+    PanelCheck(d.matches.Length = 1 && d.matches[1].id = "window" && !UI.afk.open, "все слова ищутся в любом порядке без открытия диалога")
+
+    ; Каждое направление открывается существующим обработчиком, не применяя настройки.
+    for spec in [["фоновые клавиши", "background", 0], ["серая тема", "theme", 0]
+        , ["отряд", "match", 1], ["cpu", "window", 2], ["разрешение кнопок", "coords", 0]
+        , ["напоминание монетах", "xp", 1], ["повтор macro.txt", "route", 2], ["ВЕБХУК", "discord", 3]
+        , ["сочетание", "keys", 0]] {
+        if (p.view != "settingSearch") {
+            PanelSelectView("settings")
+            PanelClick(p.settingsFind)
+        }
+        PanelType(d.query, spec[1])
+        PanelCheck(d.matches.Length && d.matches[1].id = spec[2], "найден раздел: " spec[1])
+        PanelClick(d.open)
+        switch spec[2] {
+            case "background", "theme":
+                target := spec[2] = "theme" ? p.themeChoice : p.backgroundChoice
+                PanelCheck(p.view = "settings" && target.Focused, "переход фокусирует нужный список")
+            case "match", "window":
+                PanelCheck(PanelIsVisible(UI.afkGui) && UI.afk.tabs.Value = spec[3], "открывается нужная вкладка AFK: " spec[1])
+                HideAfkSettings()
+            case "coords":
+                PanelCheck(p.view = "coords" && PanelIsVisible(p.coordPick) && !UI.afk.open, "поиск ведёт к предпросмотру, не начинает выбор точки")
+            case "xp", "route", "discord":
+                PanelCheck(PanelIsVisible(UI.extGui) && UI.extra.tabs.Value = spec[3], "открывается нужная вкладка инструментов: " spec[1])
+                HideExtraSettings()
+            case "keys":
+                PanelCheck(PanelIsVisible(UI.keyGui), "сочетание ведёт к редактору клавиш")
+                HideKeySettings()
+        }
+    }
+    ST.running := true
+    try {
+        PanelType(d.query, "автостоп")
+        PanelClick(d.open)
+        PanelCheck(p.view = "settings" && !p.stopChoice.Enabled && !p.backgroundChoice.Enabled && p.themeChoice.Enabled
+            && ST.running && InStr(p.settingsNote.Value, "Остановите сеанс"), "переход не обходит блокировку настроек в сеансе")
+    } finally {
+        ST.running := false
+        UpdateUiStatus()
+    }
+    PanelCheck(FileRead(CFG.iniFile) == ini && FileRead(CFG.logFile, "UTF-8") == log && !ST.macroRec && !ST.macroRecordAt
+        && ST.inputEpoch = epoch && ST.captureSeq = capture && !UI.hkKeys.Length, "поиск не меняет профиль, журнал, хоткеи, состояние ввода и захват")
 }
 
 PanelSwitchAfk(page) {
