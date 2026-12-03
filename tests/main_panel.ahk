@@ -53,6 +53,8 @@ RunPanelTests() {
         IniWrite(41, CFG.iniFile, "xp", "xpActionSec")
         IniWrite("2.75", CFG.iniFile, "xp", "coinRemindMin")
         IniWrite("F10", CFG.iniFile, "keys", "start")
+        IniWrite("^F9", CFG.iniFile, "keys", "dry")
+        IniWrite("^F1", CFG.iniFile, "keys", "menu")
         LoadSettings()
         SetDpiAware()
         SetWinDelay(0)
@@ -63,7 +65,7 @@ RunPanelTests() {
         TestPanelWindows(folder)
         FileAppend("OK: TestPanelWindows`n", "*", "UTF-8-RAW")
         for test in [TestPanelNavigation, TestPanelJournal, TestPanelTheme, TestPanelSettings, TestPanelCoordinates
-            , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelExtraXp, TestPanelExtraRoute, TestPanelExtraDiscord
+            , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelExtraXp, TestPanelExtraRoute, TestPanelExtraDiscord, TestPanelShortcuts
             , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport, TestPanelStartupProbe, TestPanelFallback] {
             test()
             FileAppend("OK: " test.Name "`n", "*", "UTF-8-RAW")
@@ -320,7 +322,7 @@ TestPanelNavigation() {
     PanelCheck(UI.keyGui && PanelIsVisible(UI.keyGui), "открываются горячие клавиши")
     HideKeySettings()
     PanelCheck(Number(UI.edMatchMin.Value) = CFG.matchMaxMin && UI.cbTeam.Value && UI.cbSquad.Value
-        && UI.edStart.Value = CFG.hkStart, "диалоги читают текущую конфигурацию, в том числе отряд")
+        && UI.keyEditor.edit.Value = CFG.hkStart, "диалоги читают текущую конфигурацию, в том числе отряд")
     PanelClick(p.backSettings)
     PanelCheck(p.view = "settings", "возврат к основным настройкам")
     PanelSelectView("startup")
@@ -907,6 +909,68 @@ TestPanelExtraDiscord() {
     IniWrite(0, ini, "webhook", "onRound")
     PanelWebhookRequest := 0
     HideExtraSettings()
+}
+
+TestPanelShortcuts() {
+    global CFG, ST, UI
+    PanelSelectAdvanced()
+    ini := FileRead(CFG.iniFile), log := FileRead(CFG.logFile, "UTF-8"), epoch := ST.inputEpoch
+    PanelClick(UI.btnKeys)
+    d := UI.keyEditor
+    edits := 0, buttons := 0
+    for control in d.gui {
+        if !PanelIsVisible(control)
+            continue
+        edits += control.Type = "Edit"
+        buttons += control.Type = "Button"
+    }
+    PanelCheck(d.open && edits = 1 && buttons = 2 && d.command.Value = 1 && d.current.Value = "Сейчас: F10"
+        && d.edit.Value = "F10" && !d.save.Enabled, "одно поле редактирует только выбранную команду")
+    PanelCheck(FileRead(CFG.iniFile) == ini && FileRead(CFG.logFile, "UTF-8") == log && !UI.hkKeys.Length
+        , "просмотр не переназначает клавиши и ничего не сохраняет")
+    PanelChooseCombo(d.command, 2)
+    PanelCheck(d.command.Text = "Переключить DryRun · Ctrl+F9" && d.current.Value = "Сейчас: Ctrl+F9"
+        && d.edit.Value = "^F9", "старый синтаксис читается как комбинация, но не переписывается")
+    PanelType(d.edit, "Shift + F11")
+    PanelCheck(d.save.Enabled && ShortcutNameToAhk(d.edit.Value) = "+F11", "понятный ввод без нажатия комбинации")
+    PanelChooseCombo(d.command, 1)
+    PanelCheck(d.edit.Value = "F10" && !d.save.Enabled, "выбор другого действия не применяет черновик")
+    for pair in [["ctrl + f9", "Переключить DryRun"], ["$^vk78", "Переключить DryRun"], ["F2", "мини-HUD"]
+        , ["Esc", "аварийной остановки"], ["^vk1B", "аварийной остановки"], ["SC001 & F11", "аварийной остановки"]
+        , ["!^Q", "полный выход"], ["Ctrl+Shift+F5", "сохранить пару DryRun"], ["^F5", "сохранить кадр и отчёт"]
+        , ["Ctrl+", "Не удалось распознать"], ["Не клавиша", "Не удалось распознать"]] {
+        PanelType(d.edit, pair[1])
+        PanelCheck(!d.save.Enabled && InStr(d.result.Value, pair[2]), "причина прямо в форме: " pair[1] " → " d.result.Value)
+        OnApplyKeys() ; Даже запоздалый вызов не должен применять конфликт.
+    }
+    PanelCheck(ShortcutShape("!^F11").id = ShortcutShape("^!f11").id
+        && ShortcutShape("$~^F11").rawId = ShortcutShape("^F11").rawId
+        && ShortcutShape("<^F11").id != ShortcutShape(">^F11").id
+        , "нормализация не путает порядок, регистр и левую/правую клавишу")
+    PanelChooseCombo(d.command, 2)
+    PanelCheck(d.edit.Value = "Shift + F11" && d.save.Enabled, "черновик остаётся у своей команды")
+    PanelType(d.edit, "")
+    PanelCheck(d.save.Enabled && d.current.Value = "Сейчас: Ctrl+F9" && CFG.hkDry = "^F9", "пустой черновик не отключает клавишу сам")
+    ST.running := true
+    try {
+        OnApplyKeys()
+        PanelCheck(!d.save.Enabled && !d.edit.Enabled && InStr(d.result.Value, "Остановите") && !OnResetSettings()
+            , "изменение и сброс заблокированы во время сеанса")
+    } finally {
+        ST.running := false
+        UpdateUiStatus()
+    }
+    reply := PanelAnswerConfirm.Bind("FORMA — сброс настроек", 7) ; Нажатие «Нет» в настоящем диалоге.
+    SetTimer(reply, 90)
+    try PanelCheck(!OnResetSettings(), "сброс можно отменить")
+    finally SetTimer(reply, 0)
+    PanelCheck(d.edit.Value = "" && d.save.Enabled && CFG.hkStart = "F10" && CFG.hkDry = "^F9" && FileRead(CFG.iniFile) == ini
+        && FileRead(CFG.logFile, "UTF-8") == log && !UI.hkKeys.Length && !ST.running && ST.inputEpoch = epoch
+        , "отказ от сброса оставляет профиль, черновик и сеанс неизменными")
+    HideKeySettings()
+    ShowKeySettings()
+    PanelCheck(d.command.Value = 1 && d.edit.Value = "F10" && !d.save.Enabled, "при закрытии несохранённые изменения сбрасываются")
+    HideKeySettings()
 }
 
 TestPanelClock() {

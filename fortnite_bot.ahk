@@ -922,8 +922,8 @@ global SC := {
 ;              АВТОЗАПУСК (до первой функции — так гарантированно выполнится)
 ; ============================================================================
 global LogBuf := []
-global UI := {gui: 0, status: 0, logEdit: 0, visible: false, hkKeys: []
-    , edVision: 0, edBypass: 0, edHud: 0, keyGui: 0, afkGui: 0, extGui: 0, extra: 0
+global UI := {gui: 0, status: 0, logEdit: 0, visible: false, hkKeys: [], hkActive: Map(), hkReady: false
+    , keyGui: 0, keyEditor: 0, afkGui: 0, extGui: 0, extra: 0
     , panel: 0, detailGui: 0, detailOpen: false, mainSize: "", afkCoordDraft: 0, trayModeMenu: 0, trayTimerMenu: 0, trayPerfMenu: 0, trayStartItem: ""}
 ; Сквозной мини-HUD поверх игры (F2): прозрачен для мыши, не крадёт фокус, скрыт от захвата
 global HUD := {gui: 0, bar: 0, l1: 0, l2: 0, l3: 0, on: false, lastKey: "", lastPosAt: 0}
@@ -9682,7 +9682,7 @@ MacroStartRec() {
     global ST
     previous := Critical("On")
     try {
-        if !ExtraCanEditInput()
+        if !CanEditInputSetup()
             return false
         ST.macroRecordAt := A_TickCount + 3000
     } finally Critical(previous)
@@ -12956,7 +12956,7 @@ BuildStartupReport(window := 0, probe := 0) {
         window := PanelWindowSnapshot(FindGameWindowCandidate())
     result := !probe ? "не проверялся" : (probe.kind = "ok" ? "получен" : (probe.kind = "dark" ? "почти чёрный" : "не получен"))
     registered := UI.hkKeys.Length
-    escapeBound := UI.HasOwnProp("hkReport") && UI.hkReport.Has("~ESC")
+    escapeBound := UI.hkActive.Has("esc")
     return FormaTitle() " · " (A_IsCompiled ? "EXE" : "AHK") " · " (8 * A_PtrSize) " бит`n"
         . "Windows: " A_OSVersion " · AutoHotkey: " A_AhkVersion " · админ: " (A_IsAdmin ? "да" : "нет") "`n"
         . "Экран: " A_ScreenWidth " × " A_ScreenHeight " · " A_ScreenDPI " DPI`n"
@@ -13025,6 +13025,11 @@ BuildGui() {
 PanelCanEditSetup() {
     global ST
     return !ST.running && !ST.startWorkers && !ST.stopWorkers && !ST.mouseCalActive && ST.stopActionKind = ""
+}
+
+CanEditInputSetup() {
+    global ST
+    return PanelCanEditSetup() && !ST.pickActive && !ST.macroRec && !ST.macroRecordAt
 }
 
 PanelSavePreference(section, values) {
@@ -13406,6 +13411,7 @@ UpdateUiStatus() {
     global CFG, ST, UI
     UpdateStatus()
     RefreshExtraSettings(false)
+    RefreshKeySettings()
     p := UI.panel
     if (!p || !UI.visible)
         return
@@ -13815,11 +13821,6 @@ SyncExtraFields() {
     RefreshExtraSettings()
 }
 
-ExtraCanEditInput() {
-    global ST
-    return PanelCanEditSetup() && !ST.pickActive && !ST.macroRec && !ST.macroRecordAt
-}
-
 RefreshExtraRouteFile() {
     global CFG, UI
     if UI.extra {
@@ -13832,7 +13833,7 @@ RefreshExtraSettings(force := true) {
     global ST, UI
     if (!UI.extra || !UI.extra.open)
         return
-    d := UI.extra, page := d.tabs.Value, canEdit := ExtraCanEditInput()
+    d := UI.extra, page := d.tabs.Value, canEdit := CanEditInputSetup()
     left := ST.macroRecordAt ? Max(1, Ceil((ST.macroRecordAt - A_TickCount) / 1000)) : 0
     key := page "|" canEdit "|" ST.macroRec "|" left
     if (!force && d.stateKey = key)
@@ -13925,13 +13926,13 @@ OnExtraRouteAction(*) {
 OnClearMacro(*) {
     global CFG, ST, UI
     d := UI.extra
-    if (!d.open || !ExtraCanEditInput() || (!ST.macroEvents.Length && !d.routeFile))
+    if (!d.open || !CanEditInputSetup() || (!ST.macroEvents.Length && !d.routeFile))
         return
     if (MsgBox("Удалить сохранённый маршрут macro.txt?", "FORMA — удалить маршрут", "YesNo Icon! Default2") != "Yes")
         return
     previous := Critical("On")
     try {
-        if (!d.open || !ExtraCanEditInput())
+        if (!d.open || !CanEditInputSetup())
             return
         try {
             if FileExist(CFG.macroFile)
@@ -13979,7 +13980,7 @@ OnSaveExtraSettings(*) {
     if (!d || !d.open)
         return
     page := d.tabs.Value
-    if (page != 3 && !ExtraCanEditInput()) {
+    if (page != 3 && !CanEditInputSetup()) {
         RefreshExtraSettings()
         return
     }
@@ -14000,7 +14001,7 @@ OnSaveExtraSettings(*) {
             }
             previous := Critical("On")
             try {
-                if !ExtraCanEditInput()
+                if !CanEditInputSetup()
                     return
                 for key, value in values
                     CFG.%key% := value
@@ -14014,7 +14015,7 @@ OnSaveExtraSettings(*) {
         case 2:
             previous := Critical("On")
             try {
-                if !ExtraCanEditInput()
+                if !CanEditInputSetup()
                     return
                 CFG.macroInQueue := !!d.routeQueue.Value
                 if !CFG.macroInQueue
@@ -14268,83 +14269,203 @@ OnResetStats(*) {
 }
 
 ShowKeySettings(*) {
-    global CFG, UI
-    if UI.keyGui {
-        SyncHotkeyFields()
-        UI.keyGui.Show()
-        return
+    global UI
+    if !UI.keyEditor
+        BuildKeySettings()
+    d := UI.keyEditor
+    if !d.open {
+        d.open := true
+        SyncHotkeyFields(1)
     }
-    g := Gui("-MaximizeBox -DPIScale", "FORMA — клавиши и сервис")
-    g.BackColor := "0A0E13", UI.keyGui := g
-    g.SetFont("s14 bold c38BDF8", "Segoe UI")
-    g.AddText("x18 y12 w320 h28", "КЛАВИШИ И СЕРВИС")
-    g.SetFont("s9 norm cC9D4E0", "Segoe UI")
-    UI.btnCloseKeys := g.AddButton("x342 y10 w66 h28", "Закрыть")
-    UI.btnCloseKeys.OnEvent("Click", (*) => HideKeySettings())
-    g.SetFont("s9 norm cA9B4C4", "Segoe UI")
-    g.AddText("x18 y46 w390 h38", "Введите клавишу, например F8, ^j (Ctrl+J)`nили !x (Alt+X), затем нажмите «Применить».")
-    rows := [["Старт / стоп", "edStart"], ["Тест без нажатий (DryRun)", "edDry"]
-        , ["Пропустить матч (в лобби)", "edBypass"], ["Сквозной мини-HUD", "edHud"]
-        , ["Окно «Зрение»", "edVision"], ["Диагностика HUD", "edCal"]
-        , ["Мышь: тест", "edMouseCal"], ["Проверка захвата", "edCheck"]
-        , ["Показать / скрыть меню", "edMenu"]]
-    y := 90
-    for r in rows {
-        g.SetFont("s9 norm cA9B4C4", "Segoe UI")
-        g.AddText("x18 y" (y + 4) " w214 h20", r[1])
-        g.SetFont("s9 norm cFFFFFF", "Consolas")
-        UI.%r[2]% := g.AddEdit("x240 y" y " w168 h25 +Background0C1219 Center", "")
-        y += 30
-    }
-    g.SetFont("s9 bold cFFFFFF", "Segoe UI")
-    UI.btnApplyKeys := g.AddButton("x18 y368 w390 h32", "Применить и сохранить")
-    g.SetFont("s9 norm cE9C46A", "Segoe UI")
-    UI.keyResult := g.AddText("x18 y406 w390 h32", "Изменения сохраняются в forma.ini")
-    g.SetFont("s8 norm c8D9BAA", "Segoe UI")
-    g.AddText("x18 y440 w390 h24", "Esc — аварийный стоп · Ctrl+Alt+Q — полный выход")
-    g.SetFont("s9 norm cC9D4E0", "Segoe UI")
-    UI.btnFolder := g.AddButton("x18 y468 w94 h30", "Папка")
-    UI.btnMouseTest := g.AddButton("x117 y468 w94 h30", "Тест F6")
-    UI.btnKeysAfk := g.AddButton("x216 y468 w94 h30", "XP/Hook")
-    UI.btnReset := g.AddButton("x315 y468 w93 h30", "Сброс")
-    UI.btnApplyKeys.OnEvent("Click", OnApplyKeys)
-    UI.btnFolder.OnEvent("Click", (*) => OnOpenFolder())
-    UI.btnMouseTest.OnEvent("Click", (*) => OnMouseCalPrepare())
-    UI.btnKeysAfk.OnEvent("Click", (*) => ShowExtraSettings())
-    UI.btnReset.OnEvent("Click", (*) => OnResetSettings())
-    g.OnEvent("Close", (*) => HideKeySettings())
-    g.OnEvent("Escape", (*) => HideKeySettings())
-    ApplyWindowChrome(g.Hwnd, true)
-    SyncHotkeyFields()
-    g.Show("w426 h512")
+    d.gui.Show("w586 h345")
+    RefreshKeySettings(true)
+}
+
+BuildKeySettings() {
+    global UI
+    g := Gui("-MaximizeBox", "FORMA — горячие клавиши")
+    d := {gui:g, open:false, drafts:Map(), unsaved:Map(), message:"", canEdit:-1, resetItem:"Вернуть стандартные настройки…"}
+    UI.keyGui := g, UI.keyEditor := d
+    g.BackColor := "F6F7F9"
+    g.SetFont("s10", "Segoe UI")
+    g.AddText("x18 y22 w104 h26 +0x200", "Действие")
+    d.command := g.AddDropDownList("x134 y22 w434", [])
+    d.command.OnEvent("Change", OnKeyCommandChange)
+    g.SetFont("s10 bold", "Segoe UI")
+    d.current := g.AddText("x18 y62 w550 h24", "")
+    g.SetFont("s10 norm", "Segoe UI")
+    g.AddText("x18 y108 w177 h26 +0x200", "Новая комбинация")
+    d.edit := g.AddEdit("x204 y106 w364 h28 Limit250", "")
+    d.edit.OnEvent("Change", OnKeyDraftChange)
+    g.AddText("x18 y151 w550 h43", "Введите название: F12, Ctrl+K или ^k. Пустое поле отключает только выбранное действие.")
+    d.result := g.AddText("x18 y205 w550 h41", "")
+    d.save := g.AddButton("x18 y254 w226 h34", "Сохранить комбинацию")
+    d.save.OnEvent("Click", OnApplyKeys)
+    d.service := g.AddButton("x424 y254 w144 h34", "Сервис…")
+    d.service.OnEvent("Click", OnKeyServiceMenu)
+    g.SetFont("s9 norm", "Segoe UI")
+    g.AddText("x18 y307 w550 h25", "Esc — аварийный стоп · Ctrl+Alt+Q — выход. Эти клавиши не меняются.")
+    d.services := Menu()
+    d.services.Add("Найти run.log", OnOpenFolder)
+    d.services.Add("Тест мыши", OnMouseCalPrepare)
+    d.services.Add("XP, маршрут и Discord…", ShowExtraSettings)
+    d.services.Add()
+    d.services.Add(d.resetItem, OnResetSettings)
+    g.OnEvent("Close", HideKeySettings)
+    g.OnEvent("Escape", HideKeySettings)
+    ApplyWindowChrome(g.Hwnd, true, false)
 }
 
 HideKeySettings(*) {
     global UI
-    if UI.keyGui
+    if UI.keyEditor {
+        UI.keyEditor.open := false
+        UI.keyEditor.drafts.Clear()
         UI.keyGui.Hide()
-}
-
-SyncHotkeyFields() {
-    global CFG, UI
-    try {
-        UI.edStart.Value    := CFG.hkStart
-        UI.edDry.Value      := CFG.hkDry
-        UI.edBypass.Value   := CFG.hkBypass
-        UI.edHud.Value      := CFG.hkHud
-        UI.edVision.Value   := CFG.hkVision
-        UI.edCal.Value      := CFG.hkCal
-        UI.edMouseCal.Value := CFG.hkMouseCal
-        UI.edCheck.Value    := CFG.hkCheck
-        UI.edMenu.Value     := CFG.hkMenu
-    } catch {
     }
 }
 
-OnResetSettings() {
+SyncHotkeyFields(selected := 0) {
+    global CFG, UI
+    d := UI.keyEditor
+    if (!d || !d.open)
+        return
+    i := selected ? selected : Max(1, d.command.Value), labels := []
+    for cmd in ShortcutCommands()
+        labels.Push(cmd.title " · " ShortcutDisplay(CFG.%cmd.field%))
+    d.command.Delete()
+    d.command.Add(labels)
+    d.command.Value := i
+    OnKeyCommandChange()
+}
+
+OnKeyCommandChange(*) {
+    global CFG, UI
+    d := UI.keyEditor
+    if (!d || !d.open || !d.command.Value)
+        return
+    cmd := ShortcutCommands()[d.command.Value]
+    d.edit.Value := d.drafts.Get(cmd.id, CFG.%cmd.field%)
+    d.message := ""
+    RefreshKeySettings(true)
+}
+
+OnKeyDraftChange(*) {
+    global UI
+    d := UI.keyEditor
+    if (!d || !d.open || !d.command.Value)
+        return
+    d.drafts[ShortcutCommands()[d.command.Value].id] := d.edit.Value
+    d.message := ""
+    RefreshKeySettings(true)
+}
+
+RefreshKeySettings(force := false) {
+    global CFG, UI
+    d := UI.keyEditor
+    if (!d || !d.open || !d.command.Value)
+        return
+    canEdit := CanEditInputSetup()
+    if (!force && canEdit = d.canEdit)
+        return
+    d.canEdit := canEdit
+    cmd := ShortcutCommands()[d.command.Value], stored := CFG.%cmd.field%
+    key := ShortcutNameToAhk(d.edit.Value), problem := ShortcutProblem(cmd.id, key)
+    unavailable := UI.hkReady && stored != "" && !UI.hkActive.Has(cmd.id)
+    d.current.Value := "Сейчас: " ShortcutDisplay(stored) (unavailable ? " (не удалось назначить)" : "")
+    d.edit.Enabled := canEdit
+    d.save.Enabled := canEdit && problem = "" && (!(key == stored) || unavailable || d.unsaved.Has(cmd.id))
+    d.result.Value := !canEdit ? "Остановите сеанс или завершите проверку, чтобы изменить клавишу."
+        : (problem != "" ? problem : (d.message != "" ? d.message : (d.unsaved.Has(cmd.id) ? "Комбинация действует, но не записана в forma.ini."
+            : "По умолчанию: " cmd.defaultKey ". Меняется только выбранное действие.")))
+}
+
+OnApplyKeys(*) {
+    global CFG, UI
+    d := UI.keyEditor
+    if (!d || !d.open)
+        return
+    RefreshKeySettings(true)
+    if !d.save.Enabled
+        return
+    cmd := ShortcutCommands()[d.command.Value], key := ShortcutNameToAhk(d.edit.Value)
+    problem := ChangeShortcut(cmd, key)
+    if (problem != "") {
+        d.message := problem
+        RefreshKeySettings(true)
+        return
+    }
+    saved := PanelSavePreference("keys", Map(cmd.id, key))
+    if saved {
+        if d.unsaved.Has(cmd.id)
+            d.unsaved.Delete(cmd.id)
+    } else
+        d.unsaved[cmd.id] := true
+    if d.drafts.Has(cmd.id)
+        d.drafts.Delete(cmd.id)
+    SyncHotkeyFields()
+    d.message := !saved ? "Комбинация применена, но не записана в forma.ini."
+        : (key = "" ? "Действие отключено. Остальные клавиши не изменены." : "Сохранено: " ShortcutDisplay(key) ".")
+    Log("[i] клавиши: «" cmd.title "» · " (key = "" ? "отключено" : key) " · " (saved ? "сохранено" : "не сохранено"))
+    RefreshKeySettings(true)
+    UpdateUiStatus()
+}
+
+OnKeyServiceMenu(*) {
+    global UI
+    d := UI.keyEditor
+    if (!d || !d.open)
+        return
+    if CanEditInputSetup()
+        d.services.Enable(d.resetItem)
+    else
+        d.services.Disable(d.resetItem)
+    WinGetPos(&x, &y, , &h, "ahk_id " d.service.Hwnd)
+    CoordMode("Menu", "Screen")
+    d.services.Show(x, y + h)
+}
+
+OnResetSettings(*) {
     global CFG, ST, UI
-    CFG.hkStart := "F8", CFG.hkDry := "F9", CFG.hkBypass := "F4", CFG.hkHud := "F2"
-    CFG.hkVision := "F3", CFG.hkCal := "F5", CFG.hkMouseCal := "F6", CFG.hkCheck := "F7", CFG.hkMenu := "F1"
+    if !CanEditInputSetup()
+        return false
+    text := "Вернуть стандартные клавиши, режим, лимиты, координаты и другие параметры?"
+        . "`n`nЖурнал, сохранённый маршрут и статистика останутся."
+    if (MsgBox(text, "FORMA — сброс настроек", "YesNo Icon! Default2") != "Yes")
+        return false
+    prev := Critical("On")
+    try {
+        if !CanEditInputSetup()
+            return false
+        ResetSettingsValues()
+        registered := ApplyHotkeys()
+        saved := SaveSettings()
+    } finally Critical(prev)
+    if UI.keyEditor {
+        UI.keyEditor.drafts.Clear()
+        if saved
+            UI.keyEditor.unsaved.Clear()
+        SyncHotkeyFields()
+        UI.keyEditor.message := saved && registered ? "Стандартные настройки сохранены."
+            : "Сброс выполнен, но не всё назначено или записано. См. журнал."
+    }
+    SyncTogglesFromCfg()
+    SyncAfkFields()
+    SyncExtraFields()
+    UpdateTrayChecks()
+    msg := saved && registered ? "Восстановлены и сохранены стандартные настройки."
+        : "Сброс выполнен, но часть клавиш или INI не сохранена. См. журнал."
+    Log("[i] " msg)
+    Flash(msg, 3000)
+    RefreshKeySettings(true)
+    UpdateUiStatus()
+    return saved && registered
+}
+
+ResetSettingsValues() {
+    global CFG, ST
+    for cmd in ShortcutCommands()
+        CFG.%cmd.field% := cmd.defaultKey
     CFG.botMode := "auto", CFG.perfProfile := "fast", CFG.cloudGaming := false
     CFG.dryRun := true, CFG.teamSafe := true
     CFG.bgMode := false, CFG.smartRestore := false, CFG.squadAutoLeave := false
@@ -14366,18 +14487,6 @@ OnResetSettings() {
     CFG.coordRefW := 1920, CFG.coordRefH := 1080
     ApplyPerfProfile("fast")
     SetAutomaticFeatures()
-    SyncHotkeyFields()
-    SyncTogglesFromCfg()
-    SyncAfkFields()
-    SyncExtraFields()
-    UpdateTrayChecks()
-    ApplyHotkeys()
-    saved := SaveSettings()
-    resetMsg := saved && UI.hkKeys.Length = 9 ? "Сброшено и сохранено: стандартные настройки."
-        : "Сброс выполнен, но часть клавиш или INI не сохранена. См. журнал."
-    try UI.keyResult.Value := resetMsg
-    Log("[i] " resetMsg)
-    Flash(resetMsg, 3000)
 }
 
 OnShowHelp() {
@@ -14555,7 +14664,7 @@ BuildTrayMenu() {
     tm.Add("Сохранить пару DryRun (Ctrl+Shift+F5)", OnSaveDryPair)
     tm.Add("Матчи и лимиты…", ShowAfkSettings.Bind(1))
     tm.Add("AFK XP, маршрут и Discord…", (*) => ShowExtraSettings())
-    tm.Add("Клавиши и сервис…", (*) => ShowKeySettings())
+    tm.Add("Горячие клавиши…", ShowKeySettings)
     tm.Add("Открыть папку с журналом", (*) => OnOpenFolder())
     tm.Add()
     tm.Add("Выход", (*) => ExitApp())
@@ -16173,95 +16282,229 @@ BuildCalibrationReport(shot) {
 ; переназначить в меню. Аварийные выходы остаются всегда:
 ;   Esc — стоп · Ctrl+Alt+Q — полный выход.
 
-ApplyHotkeys() {
-    global CFG, UI
-    ; снять все ранее назначенные
-    try {
-        for k in UI.hkKeys
-            Hotkey(k, "Off")
-    } catch {
-    }
-    UI.hkKeys := []
-    okList := ""
-    badList := ""
-    UI.hkReport := Map()
-    bindings := [[CFG.hkStart, OnStart, "старт/стоп"]
-               , [CFG.hkDry, ToggleDry, "DryRun"]
-               , [CFG.hkBypass, RequestBypassMatch, "пропуск матча"]
-               , [CFG.hkHud, ToggleMiniHud, "мини-HUD"]
-               , [CFG.hkVision, ToggleVision, "зрение"]
-               , [CFG.hkCal, OnCalibrate, "HUD"]
-               , [CFG.hkMouseCal, OnMouseCalPrepare, "мышь"]
-               , [CFG.hkCheck, OnCheckCapture, "захват"]
-               , [CFG.hkMenu, ToggleGui, "меню"]
-               , ["^F5", OnSaveCalibration, "сохранить кадр и отчёт"]
-               , ["^+F5", OnSaveDryPair, "сохранить пару DryRun"]]
-    for item in bindings {
-        key := Trim(item[1])
-        if !key {
-            Log("[!] клавиша для «" item[3] "» пустая — пропущена")
-            badList .= (badList != "" ? " · " : "") item[3]
-            continue
-        }
-        ; Частая причина «бинды не работают»: одна клавиша указана дважды,
-        ; тогда второе назначение молча затирает первое.
-        if UI.hkReport.Has(StrUpper(key)) {
-            Log("[!] клавиша «" key "» назначена дважды («" item[3] "») — оставляю первое")
-            badList .= (badList != "" ? " · " : "") item[3]
-            continue
-        }
-        try {
-            ; F8/переназначенный старт-стоп: остановка раньше журнала.
-            callback := (item[3] = "старт/стоп") ? StartStopHotkey
-                : ((item[2] = OnSaveCalibration || item[2] = OnSaveDryPair) ? item[2] : Hk(item[3] "  (" key ")", item[2]))
-            ; Старт/стоп можно нажать повторно во время медленного запуска.
-            ; Остальные клавиши остаются однопоточными; буфер отключён,
-            ; чтобы запоздалое повторное нажатие не запустило бота вновь.
-            Hotkey(key, callback, item[3] = "старт/стоп" ? "T2 B0" : "T1 B0")
-            UI.hkKeys.Push(key)
-            UI.hkReport[StrUpper(key)] := item[3] ":" key
-            okList .= (okList != "" ? " · " : "") item[3] " " key
-        } catch as e {
-            Log("[!] не смог назначить клавишу «" key "» (" item[3] "): " e.Message)
-            badList .= (badList != "" ? " · " : "") item[3] " " key
-        }
-    }
-    ; аварийные — всегда
-    try {
-        ; SendEvent бота работает на уровне 0. Не отключаем Esc даже
-        ; на время LeaveStep: физическая клавиша всегда вызывает Stop.
-        Hotkey("~$Esc", (*) => OnStop("Esc"), "I0 T1 B0")
-        UI.hkReport["~ESC"] := "стоп:Esc"
-    } catch as e {
-        Log("[!] Esc не назначен: " e.Message)
-    }
-    try
-        Hotkey("^!q", Hk("Ctrl+Alt+Q — выход", (*) => ExitApp()))
-    Log("[i] горячие клавиши: " (okList != "" ? okList : "нет"))
-    if (badList != "")
-        Log("[!] НЕ назначены: " badList " — выберите другую клавишу в меню")
-    if (badList = "")
-        Flash("Клавиши активны:`n" okList, 2800)
-    else
-        Flash("Клавиши:`n" okList "`nНЕ назначены: " badList, 5000)
-    return bindings.Length
+ShortcutCommands() {
+    static commands := [{id:"start", field:"hkStart", title:"Старт / стоп", log:"старт/стоп", fn:StartStopHotkey, defaultKey:"F8"}
+        , {id:"dry", field:"hkDry", title:"Переключить DryRun", log:"DryRun", fn:ToggleDry, defaultKey:"F9"}
+        , {id:"bypass", field:"hkBypass", title:"Пропустить матч", log:"пропуск матча", fn:RequestBypassMatch, defaultKey:"F4"}
+        , {id:"hud", field:"hkHud", title:"Показать мини-HUD", log:"мини-HUD", fn:ToggleMiniHud, defaultKey:"F2"}
+        , {id:"vision", field:"hkVision", title:"Окно «Зрение»", log:"зрение", fn:ToggleVision, defaultKey:"F3"}
+        , {id:"cal", field:"hkCal", title:"Проверить HUD", log:"HUD", fn:OnCalibrate, defaultKey:"F5"}
+        , {id:"mouseCal", field:"hkMouseCal", title:"Тест мыши", log:"мышь", fn:OnMouseCalPrepare, defaultKey:"F6"}
+        , {id:"check", field:"hkCheck", title:"Проверить окно и захват", log:"захват", fn:OnCheckCapture, defaultKey:"F7"}
+        , {id:"menu", field:"hkMenu", title:"Показать / скрыть панель", log:"меню", fn:ToggleGui, defaultKey:"F1"}]
+    return commands
 }
 
+ShortcutFixed() {
+    static fixed := [{id:"esc", title:"аварийный стоп", key:"~$Esc", fn:(*) => OnStop("Esc"), opts:"On I0 T1 B0"}
+        , {id:"exit", title:"полный выход", key:"^!q", fn:Hk("Ctrl+Alt+Q — выход", (*) => ExitApp()), opts:"On T1 B0"}
+        , {id:"frame", title:"сохранить кадр и отчёт", key:"^F5", fn:OnSaveCalibration, opts:"On T1 B0"}
+        , {id:"pair", title:"сохранить пару DryRun", key:"^+F5", fn:OnSaveDryPair, opts:"On T1 B0"}]
+    return fixed
+}
 
-ReadHotkeysFromGui() {
-    global CFG, UI
-    try {
-        CFG.hkStart    := Trim(UI.edStart.Value)
-        CFG.hkDry      := Trim(UI.edDry.Value)
-        CFG.hkBypass   := Trim(UI.edBypass.Value)
-        CFG.hkHud      := Trim(UI.edHud.Value)
-        CFG.hkVision   := Trim(UI.edVision.Value)
-        CFG.hkCal      := Trim(UI.edCal.Value)
-        CFG.hkMouseCal := Trim(UI.edMouseCal.Value)
-        CFG.hkCheck    := Trim(UI.edCheck.Value)
-        CFG.hkMenu     := Trim(UI.edMenu.Value)
-    } catch {
+ShortcutNameToAhk(text) {
+    static symbols := Map("ctrl", "^", "control", "^", "alt", "!", "shift", "+", "win", "#")
+    key := Trim(text), mods := ""
+    while RegExMatch(key, "i)^(Ctrl|Control|Alt|Shift|Win)\h*\+\h*(\S.*)$", &part) {
+        mods .= symbols[StrLower(part[1])]
+        key := part[2]
     }
+    return mods key
+}
+
+ShortcutDisplay(key) {
+    if (key = "")
+        return "не назначено"
+    if !RegExMatch(key, "^([!^+#]*)([a-zA-Z0-9]+)$", &part)
+        return key ; Не переобозначаем $, ~, стороны модификаторов и сочетания AHK.
+    out := ""
+    for mod in [["^", "Ctrl+"], ["!", "Alt+"], ["+", "Shift+"], ["#", "Win+"]]
+        if InStr(part[1], mod[1])
+            out .= mod[2]
+    name := part[2]
+    return out ((StrLen(name) = 1 || RegExMatch(name, "i)^f\d+$")) ? StrUpper(name) : name)
+}
+
+ShortcutKeyId(name) {
+    label := GetKeyName(name)
+    if (label != "")
+        return StrUpper(label)
+    vk := GetKeyVK(name), sc := GetKeySC(name)
+    if vk
+        return "VK" vk
+    if sc
+        return "SC" sc
+    return RegExMatch(name, "i)^(?:[1-9]|1[0-6])?Joy(?:[1-9]|[12]\d|3[0-2])$") ? StrUpper(name) : ""
+}
+
+ShortcutShape(key) {
+    ; Идентичность учитывает порядок модификаторов, стороны и Up; $ и ~ — свойства привязки.
+    prefix := "", marks := ""
+    if RegExMatch(key, "i)^~?(\S+?)\h+&\h+~?(\S+)(\h+up)?$", &part)
+        prefix := part[1], base := part[2], up := part[3] != ""
+    else if RegExMatch(key, "i)^([!^+#<>*$~]*)(\S+)(\h+up)?$", &part)
+        marks := part[1], base := part[2], up := part[3] != ""
+    else return 0
+    name := ShortcutKeyId(base), leftName := prefix != "" ? ShortcutKeyId(prefix) : ""
+    if (name = "" || (prefix != "" && leftName = ""))
+        return 0
+    exact := 0, common := 0, sides := 0
+    for sign in StrSplit(marks) {
+        if (sign = "<")
+            sides |= 2
+        else if (sign = ">")
+            sides |= 4
+        else if (pos := InStr("^!+#", sign)) {
+            common |= 1 << (pos - 1)
+            exact |= (sides ? sides : 1) << ((pos - 1) * 3)
+            sides := 0
+        }
+    }
+    star := !!InStr(marks, "*"), head := exact "|" star "|" up "|"
+    return {id:head leftName "|" name, rawId:head StrUpper(prefix) "|" StrUpper(base), name:name
+        , mods:common, star:star, prefix:leftName, escape:GetKeyVK(base) = 0x1B || (prefix != "" && GetKeyVK(prefix) = 0x1B)}
+}
+
+ShortcutProblem(id, key, activeOnly := false) {
+    global CFG, UI
+    if (key = "")
+        return ""
+    shape := ShortcutShape(key)
+    ; При загрузке старого профиля синтаксис за пределами подсказок проверяет сам AHK.
+    if !shape
+        return activeOnly ? "" : "Не удалось распознать клавишу. Пример: F12, Ctrl+K или ^k."
+    if shape.escape
+        return "Esc зарезервирован для аварийной остановки."
+    for fixed in ShortcutFixed() {
+        other := ShortcutShape(fixed.key)
+        if (shape.prefix = "" && shape.name = other.name
+            && (shape.mods = other.mods || (shape.star && (shape.mods & other.mods) = shape.mods)))
+            return ShortcutDisplay(fixed.key) " — фиксированная команда («" fixed.title "»)."
+    }
+    for cmd in ShortcutCommands() {
+        if (cmd.id = id)
+            continue
+        old := activeOnly ? UI.hkActive.Get(cmd.id, "") : Trim(CFG.%cmd.field%)
+        if (old = "")
+            continue
+        other := ShortcutShape(old)
+        if (key = old || (other && shape.id = other.id))
+            return "Эта комбинация уже назначена: «" cmd.title "»."
+    }
+    return ""
+}
+
+RegisterShortcut(cmd, key) {
+    ; Повторный старт/стоп доступен даже во время подготовки. Запоздалые нажатия не буферизуем.
+    callback := cmd.id = "start" ? cmd.fn : Hk(cmd.log "  (" key ")", cmd.fn)
+    Hotkey(key, callback, cmd.id = "start" ? "On T2 B0" : "On T1 B0")
+}
+
+SyncShortcutRegistrations() {
+    global UI
+    UI.hkKeys := []
+    for id, key in UI.hkActive {
+        if (id != "esc" && id != "exit")
+            UI.hkKeys.Push(key)
+    }
+}
+
+ApplyHotkeys() {
+    global CFG, UI
+    commands := ShortcutCommands(), ok := [], bad := []
+    ; Закреплённые команды больше не снимаются при переназначении/сбросе.
+    for fixed in ShortcutFixed() {
+        if !UI.hkActive.Has(fixed.id) {
+            try {
+                Hotkey(fixed.key, fixed.fn, fixed.opts)
+                UI.hkActive[fixed.id] := fixed.key
+            } catch as e {
+                if (fixed.id = "esc")
+                    Log("[!] Esc не назначен: " e.Message)
+                bad.Push(fixed.title)
+            }
+        }
+    }
+    for cmd in commands {
+        if UI.hkActive.Has(cmd.id) {
+            try Hotkey(UI.hkActive[cmd.id], "Off")
+            UI.hkActive.Delete(cmd.id)
+        }
+    }
+    for cmd in commands {
+        key := Trim(CFG.%cmd.field%)
+        if (key = "")
+            continue ; Пустая строка — намеренно отключённая команда.
+        try {
+            problem := ShortcutProblem(cmd.id, key, true)
+            if (problem != "")
+                throw ValueError(problem)
+            RegisterShortcut(cmd, key)
+            UI.hkActive[cmd.id] := key
+            ok.Push(cmd.log " " key)
+        } catch as e {
+            Log("[!] не удалось назначить «" cmd.title "» (" key "): " e.Message)
+            bad.Push(cmd.log)
+        }
+    }
+    for fixed in ShortcutFixed() {
+        if ((fixed.id = "frame" || fixed.id = "pair") && UI.hkActive.Has(fixed.id))
+            ok.Push(fixed.title " " fixed.key)
+    }
+    UI.hkReady := true
+    SyncShortcutRegistrations()
+    enabled := ""
+    for item in ok
+        enabled .= (enabled != "" ? " · " : "") item
+    Log("[i] горячие клавиши: " (enabled != "" ? enabled : "нет"))
+    if bad.Length {
+        missed := ""
+        for item in bad
+            missed .= (missed != "" ? " · " : "") item
+        Log("[!] НЕ назначены: " missed " — откройте «Горячие клавиши»")
+        Flash("Не назначены: " missed, 3800)
+    }
+    return !bad.Length && UI.hkKeys.Length = commands.Length + 2
+}
+
+ChangeShortcut(cmd, key) {
+    global CFG, UI
+    previous := Critical("On")
+    try {
+        if !CanEditInputSetup()
+            return "Остановите сеанс или завершите проверку, чтобы сохранить."
+        problem := ShortcutProblem(cmd.id, key)
+        if (problem != "")
+            return problem
+        old := UI.hkActive.Get(cmd.id, "")
+        if !(old == key) {
+            ; При неверной новой клавише прежнюю не снимаем. Варианты ^!x и !^x — одна запись AHK.
+            before := old != "" ? ShortcutShape(old) : 0, after := key != "" ? ShortcutShape(key) : 0
+            same := before && after && before.rawId = after.rawId
+            try {
+                if (key != "")
+                    RegisterShortcut(cmd, key)
+            } catch {
+                return "Не удалось назначить эту комбинацию. Прежнее назначение сохранено."
+            }
+            if (old != "" && !same) {
+                try Hotkey(old, "Off")
+                catch {
+                    if (key != "")
+                        try Hotkey(key, "Off")
+                    return "Не удалось заменить прежнюю комбинацию. Настройка не изменена."
+                }
+            }
+        }
+        if (key != "")
+            UI.hkActive[cmd.id] := key
+        else if UI.hkActive.Has(cmd.id)
+            UI.hkActive.Delete(cmd.id)
+        CFG.%cmd.field% := key
+        SyncShortcutRegistrations()
+    } finally Critical(previous)
+    return ""
 }
 
 ; ---------- настройки в файл ----------
@@ -16275,15 +16518,8 @@ SaveSettings() {
     try {
         ini := IniPath()
         ; Горячие клавиши (9 переназначаемых + стена)
-        IniWrite(CFG.hkStart, ini, "keys", "start")
-        IniWrite(CFG.hkDry, ini, "keys", "dry")
-        IniWrite(CFG.hkBypass, ini, "keys", "bypass")
-        IniWrite(CFG.hkHud, ini, "keys", "hud")
-        IniWrite(CFG.hkVision, ini, "keys", "vision")
-        IniWrite(CFG.hkCal, ini, "keys", "cal")
-        IniWrite(CFG.hkMouseCal, ini, "keys", "mouseCal")
-        IniWrite(CFG.hkCheck, ini, "keys", "check")
-        IniWrite(CFG.hkMenu, ini, "keys", "menu")
+        for cmd in ShortcutCommands()
+            IniWrite(CFG.%cmd.field%, ini, "keys", cmd.id)
         IniWrite(CFG.buildWall, ini, "keys", "cover")
         ; Режим работы, профиль ЦП и облако
         IniWrite(CFG.botMode, ini, "mode", "botMode")
@@ -16376,15 +16612,8 @@ LoadSettings() {
         return
     try CFG.panelTheme := PanelThemeKey(IniRead(ini, "ui", "theme", CFG.panelTheme))
     try {
-        CFG.hkStart    := IniRead(ini, "keys", "start", CFG.hkStart)
-        CFG.hkDry      := IniRead(ini, "keys", "dry", CFG.hkDry)
-        CFG.hkBypass   := IniRead(ini, "keys", "bypass", CFG.hkBypass)
-        CFG.hkHud      := IniRead(ini, "keys", "hud", CFG.hkHud)
-        CFG.hkVision   := IniRead(ini, "keys", "vision", CFG.hkVision)
-        CFG.hkCal      := IniRead(ini, "keys", "cal", CFG.hkCal)
-        CFG.hkMouseCal := IniRead(ini, "keys", "mouseCal", CFG.hkMouseCal)
-        CFG.hkCheck    := IniRead(ini, "keys", "check", CFG.hkCheck)
-        CFG.hkMenu     := IniRead(ini, "keys", "menu", CFG.hkMenu)
+        for cmd in ShortcutCommands()
+            CFG.%cmd.field% := IniRead(ini, "keys", cmd.id, CFG.%cmd.field%)
         CFG.buildWall  := IniRead(ini, "keys", "cover", CFG.buildWall)
 
         bm := IniRead(ini, "mode", "botMode", CFG.botMode)
@@ -16473,24 +16702,6 @@ LoadSettings() {
         CFG.totalChests := ParseNumSafe(IniRead(ini, "stats", "totalChests", 0), 0, 0, 99999999, true)
     } catch {
     }
-}
-
-OnApplyKeys(*) {
-    global CFG, UI
-    ReadHotkeysFromGui()
-    expected := ApplyHotkeys()
-    n := UI.hkKeys.Length
-    saved := SaveSettings()
-    if !saved {
-        result := "Настройки не удалось полностью сохранить. См. журнал."
-    } else if (n != expected) {
-        result := "Назначено " n " из " expected ". Ошибки и повторы — в журнале."
-    } else {
-        result := "Готово: клавиши назначены, настройки сохранены (" n ")."
-    }
-    Log("[i] клавиши: " n " из " expected " · " (saved ? "настройки сохранены" : "ошибка сохранения"))
-    try UI.keyResult.Value := result
-    Flash(result, 4000)
 }
 
 CanChangeDryRun() {

@@ -69,7 +69,7 @@ TestPortableExe(source, scenario, dll) {
 
         win := "ahk_id " hwnd
         if legacy
-            CheckLoadedLegacyProfile(win, text, version[1], pid)
+            CheckLoadedLegacyProfile(win, text, version[1], pid, ini)
         ; Меняем тему через нативный список только в окне тестового EXE.
         ClickPortableButton(win, "Настройки")
         ChoosePortableOption(win, "Светлая")
@@ -83,7 +83,7 @@ TestPortableExe(source, scenario, dll) {
         ClickPortableButton(win, "Сводка запуска  ›")
         report := WaitForPortableText(win, "Окно Fortnite:")
         for required in ["EXE · 64 бит", "DryRun: включён", "Сеанс: СТОП", "Пробный кадр: не проверялся"
-            , "аварийный Esc: да", "run.log: найден", "forma.ini: найден"]
+            , "11 зарегистрировано · аварийный Esc: да", "run.log: найден", "forma.ini: найден"]
             PortableCheck(InStr(report, required), "Нет значения в сводке запуска: " required)
         if legacy
             PortableCheck(InStr(report, "Режим: AFK-очередь"), "Не загружен прежний режим в сводку")
@@ -158,7 +158,7 @@ SeedLegacyProfile(folder, ini, logPath) {
     return {ini:settings, log:FileRead(logPath, "UTF-8"), files:files}
 }
 
-CheckLoadedLegacyProfile(win, text, version, pid) {
+CheckLoadedLegacyProfile(win, text, version, pid, ini) {
     for required in ["режим: AFK-очередь (цикл матчей)", "старт/стоп F10 · DryRun ^F9", "меню ^F1 ·"
         , "Накопительная статистика: раундов 43 · наработка 1 д 1 ч 1 м · жетонов 7 · [E] 121 ("
         , "Загружен пользовательский маршрут macro.txt: 1 шагов"]
@@ -191,9 +191,54 @@ CheckLoadedLegacyProfile(win, text, version, pid) {
     WaitForPortableText("ahk_id " extra, "Маршрут загружен · шагов: 1", true)
     WaitForPortableText("ahk_id " extra, "Сохранить повтор", true)
     HidePortableDialog(extra)
+    CheckPortableShortcuts(win, pid, ini)
     ClickPortableButton(win, "Находки")
     WaitForPortableText(win, "Всего: 7", true)
     WaitForPortableText(win, "Старая находка FORMA (тест)")
+}
+
+CheckPortableShortcuts(win, pid, ini) {
+    ClickPortableButton(win, "Горячие клавиши…")
+    dialog := WinWait("FORMA — горячие клавиши ahk_pid " pid, , 4)
+    PortableCheck(dialog, "не открылся редактор клавиш")
+    keyWin := "ahk_id " dialog
+    WaitForPortableText(keyWin, "Сейчас: F10", true)
+    edits := []
+    for control in WinGetControlsHwnd(keyWin) {
+        if (WinGetClass("ahk_id " control) = "Edit" && DllCall("user32\IsWindowVisible", "Ptr", control, "Int"))
+            edits.Push(control)
+    }
+    PortableCheck(edits.Length = 1 && ControlGetText(edits[1]) = "F10", "по умолчанию одно поле с прежней клавишей старта")
+    edit := edits[1], iniBefore := FileRead(ini)
+    ChoosePortableOption(keyWin, "Показать / скрыть панель · Ctrl+F1")
+    WaitForPortableText(keyWin, "Сейчас: Ctrl+F1", true)
+    PortableCheck(ControlGetText(edit) = "^F1", "перенесённая комбинация показана без изменения формата")
+    ChoosePortableOption(keyWin, "Старт / стоп · F10")
+    WaitForPortableText(keyWin, "Сейчас: F10", true)
+    ControlSetText("!^q", edit)
+    WaitForPortableText(keyWin, "фиксированная команда")
+    save := ControlGetHwnd("Сохранить комбинацию", keyWin)
+    PortableCheck(!DllCall("user32\IsWindowEnabled", "Ptr", save, "Int") && FileRead(ini) == iniBefore
+        , "конфликт с выходом не сохраняется в EXE")
+
+    ; Синтаксис разбирается, но AHK не регистрирует колесо как префикс комбинации.
+    ControlSetText("WheelDown & F12", edit)
+    WaitForPortableText(keyWin, "По умолчанию: F8.")
+    ClickPortableButton(keyWin, "Сохранить комбинацию")
+    WaitForPortableText(keyWin, "Прежнее назначение сохранено.")
+    PortableCheck(FileRead(ini) == iniBefore, "ошибка регистрации не заменяет прежнее назначение")
+
+    for item in [["Ctrl+F12", "^F12", "Сохранено: Ctrl+F12."], ["", "", "Действие отключено."]
+        , ["F10", "F10", "Сохранено: F10."]] {
+        ControlSetText(item[1], edit)
+        WaitForPortableText(keyWin, "По умолчанию: F8.")
+        ClickPortableButton(keyWin, "Сохранить комбинацию")
+        WaitForPortableText(keyWin, item[3])
+        PortableCheck(IniRead(ini, "keys", "start", "не найдено") = item[2] && IniRead(ini, "keys", "dry") = "^F9"
+            && IniRead(ini, "keys", "menu") = "^F1" && IniRead(ini, "mode", "botMode") = "queue"
+            && Number(IniRead(ini, "afk", "stopAfterMin")) = 77.5, "EXE сохраняет только выбранную клавишу")
+    }
+    HidePortableDialog(dialog)
 }
 
 HidePortableDialog(dialog) {
