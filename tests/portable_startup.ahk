@@ -68,8 +68,10 @@ TestPortableExe(source, scenario, dll) {
             PortableCheck(InStr(text, "Боевой скан: " backend), "Бэкенд боевого скана не подтверждён: " backend)
 
         win := "ahk_id " hwnd
-        if legacy
+        if legacy {
             CheckLoadedLegacyProfile(win, text, version[1], pid, ini)
+            CheckPortableJournal(win, logPath, ini)
+        }
         ; Меняем тему через нативный список только в окне тестового EXE.
         ClickPortableButton(win, "Настройки")
         ChoosePortableOption(win, "Светлая")
@@ -202,6 +204,42 @@ CheckLoadedLegacyProfile(win, text, version, pid, ini) {
     ClickPortableButton(win, "Находки")
     WaitForPortableText(win, "Всего: 7", true)
     WaitForPortableText(win, "Старая находка FORMA (тест)")
+}
+
+CheckPortableJournal(win, logPath, ini) {
+    ClickPortableButton(win, "Журнал")
+    WaitForPortableText(win, "Готов к работе: проверка окна и HUD — «Проверка запуска»")
+    search := 0, view := 0
+    for control in WinGetControlsHwnd(win) {
+        target := "ahk_id " control
+        if (WinGetClass(target) != "Edit" || !DllCall("user32\IsWindowVisible", "Ptr", control, "Int"))
+            continue
+        if (WinGetStyle(target) & 0x800) ; ES_READONLY
+            view := control
+        else
+            search := control
+    }
+    PortableCheck(search && view, "видны поиск и список журнала")
+    clipboard := ClipboardAll(), savedLog := FileRead(logPath, "UTF-8"), savedIni := FileRead(ini)
+    try {
+        ControlSetText("Готов к работе", search)
+        WaitForPortableText(win, "Показано: 1 из ")
+        shown := StrReplace(ControlGetText(view), "`r")
+        PortableCheck(InStr(shown, "— «Проверка запуска»") && !InStr(shown, "=== Запуск:")
+            , "поиск работает по текущему запуску, а не по старому run.log")
+        ClickPortableButton(win, "Автообновление")
+        WaitForPortableText(win, "Просмотр зафиксирован")
+        ClickPortableButton(win, "Копировать показанное")
+        WaitForPortableText(win, "Скопировано событий: 1.")
+        PortableCheck(StrReplace(A_Clipboard, "`r") == shown, "EXE копирует только результат поиска")
+        ClickPortableButton(win, "К новым")
+        ChoosePortableOption(win, "Предупреждения и ошибки")
+        WaitForPortableText(win, "По запросу ничего не найдено.", true)
+        button := ControlGetHwnd("Копировать показанное", win)
+        PortableCheck(!DllCall("user32\IsWindowEnabled", "Ptr", button, "Int") && ControlGetText(search) = "Готов к работе"
+            && StrReplace(A_Clipboard, "`r") == shown && FileRead(logPath, "UTF-8") == savedLog && FileRead(ini) == savedIni
+            , "фильтр и копия не применяют настройки, не перезаписывают журнал и не копируют подсказку")
+    } finally A_Clipboard := clipboard
 }
 
 CheckPortableAfkTabs(win, dialog, ini) {

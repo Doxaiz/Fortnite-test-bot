@@ -64,7 +64,7 @@ RunPanelTests() {
         FileAppend("DPI: " A_ScreenDPI " · scale: " UI.panel.scale "`n", "*", "UTF-8-RAW")
         TestPanelWindows(folder)
         FileAppend("OK: TestPanelWindows`n", "*", "UTF-8-RAW")
-        for test in [TestPanelNavigation, TestPanelJournal, TestPanelTheme, TestPanelSettings, TestPanelAfkIsolation, TestPanelCoordinates
+        for test in [TestPanelNavigation, TestPanelJournal, TestPanelJournalReview, TestPanelTheme, TestPanelSettings, TestPanelAfkIsolation, TestPanelCoordinates
             , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelExtraXp, TestPanelExtraRoute, TestPanelExtraDiscord, TestPanelShortcuts
             , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport, TestPanelStartupProbe
             , TestPanelFallback, TestPanelShortcutRegistrations] {
@@ -376,6 +376,7 @@ TestPanelJournal() {
     UpdateUiStatus()
     PanelCheck(UI.logEdit.Value == first "`n" && p.logScope.Value = "Показано: 1 из 3"
         && SendMessage(0xB0, 0, 0, UI.logEdit) = (11 << 16 | 2), "несовпадающая запись не сбрасывает выделение")
+    SendMessage(0xB1, -1, 0, UI.logEdit) ; Снимаем выделение перед проверкой живого списка.
     Log("[input] Живое совпадение: проверка+1")
     UpdateUiStatus()
     PanelCheck(InStr(UI.logEdit.Value, "Живое совпадение") && p.logScope.Value = "Показано: 2 из 4"
@@ -387,7 +388,7 @@ TestPanelJournal() {
     UpdateUiStatus()
     disk := FileRead(CFG.logFile, "UTF-8")
     PanelCheck(!p.logLive.Value && UI.logEdit.Value == frozen && InStr(p.logScope.Value, "2 из 4")
-        && InStr(p.logScope.Value, "Просмотр зафиксирован") && InStr(disk, "После фиксации")
+        && InStr(p.logScope.Value, "Просмотр зафиксирован") && InStr(p.logScope.Value, "Новых: 1") && InStr(disk, "После фиксации")
         , "пауза с клавиатуры удерживает список и не останавливает журнал на диске")
     PanelSelectView("home")
     PanelCheck(!PanelIsVisible(UI.logEdit) && InStr(FileRead(CFG.logFile, "UTF-8"), "После фиксации")
@@ -424,6 +425,72 @@ TestPanelJournal() {
     UpdateUiStatus()
     PanelCheck(p.logScope.Value = "Показано: 1 из 1" && InStr(UI.logEdit.Value, "Событие после очистки зафиксированного списка")
         , "после очистки новые записи снова видны")
+}
+
+TestPanelJournalReview() {
+    global CFG, ST, UI, LogBuf
+    PanelSelectView("log")
+    p := UI.panel, ini := FileRead(CFG.iniFile), clipboard := ClipboardAll(), epoch := ST.inputEpoch
+    try {
+        PanelClick(p.logClear)
+        PanelCheck(!p.logCopy.Enabled && !p.logLatest.Enabled && p.logKind.Value = 1, "пустой список нельзя скопировать")
+        Log("[i] Контроль: обычное описание`n[!] Метка внутри пояснения")
+        Log("[!] Контроль профиля`nВторая строка события")
+        Log("[!!] Сбой диагностики")
+        UpdateUiStatus()
+        warning := LogBuf[2], failure := LogBuf[3]
+        disk := FileRead(CFG.logFile, "UTF-8")
+        PanelChooseCombo(p.logKind, 2)
+        PanelCheck(UI.logEdit.Value == warning "`n" failure "`n" && p.logScope.Value = "Показано: 2 из 3"
+            && p.logCopy.Enabled, "фильтр учитывает обе метки только в начале события")
+        PanelType(p.logSearch, "КОНТРОЛЬ")
+        PanelCheck(UI.logEdit.Value == warning "`n" && p.logScope.Value = "Показано: 1 из 3"
+            && FileRead(CFG.logFile, "UTF-8") == disk, "поиск пересекается с выбором уровня и не меняет файл")
+        SendMessage(0xB1, 2, 11, UI.logEdit)
+        Log("[!] Новый контроль профиля")
+        UpdateUiStatus()
+        PanelCheck(p.logLive.Value && UI.logEdit.Value == warning "`n" && PanelLogHasSelection(UI.logEdit)
+            && InStr(p.logScope.Value, "Выделение сохранено") && InStr(p.logScope.Value, "Новых: 1")
+            , "живое совпадение не подменяет выделенный текст")
+        disk := FileRead(CFG.logFile, "UTF-8")
+        PanelClick(p.logCopy)
+        PanelCheck(StrReplace(A_Clipboard, "`r") == warning "`n" && InStr(p.logNote.Value, "Скопировано событий: 1")
+            && InStr(p.logNote.Value, "личные данные") && FileRead(CFG.logFile, "UTF-8") == disk
+            && PanelLogHasSelection(UI.logEdit), "копия включает весь видимый результат, но не накопившееся событие")
+        SendMessage(0xB1, -1, 0, UI.logEdit)
+        UpdateUiStatus()
+        PanelCheck(InStr(UI.logEdit.Value, "Новый контроль") && p.logScope.Value = "Показано: 2 из 4"
+            , "снятие выделения возвращает живой список")
+
+        shown := UI.logEdit.Value
+        Log("[!] Контроль — ещё не показан")
+        PanelClick(p.logLive)
+        PanelCheck(!p.logLive.Value && UI.logEdit.Value == shown && InStr(p.logScope.Value, "Новых: 1")
+            , "пауза фиксирует увиденный список, даже если есть ещё не отрисованное событие")
+        Loop 302
+            Log("[i] Строка для проверки предела " A_Index)
+        Log("[!] Контроль — последнее событие")
+        UpdateUiStatus()
+        PanelCheck(!p.logLive.Value && UI.logEdit.Value == shown && LogBuf.Length = 300
+            && InStr(p.logScope.Value, "Новых: 304"), "за паузу считаются все новые события, даже вытесненные из буфера")
+        PanelType(p.logSearch, "сбой")
+        PanelCheck(UI.logEdit.Value == failure "`n" && InStr(p.logScope.Value, "Новых: 304"), "поиск внутри паузы не открывает свежий буфер")
+        PanelType(p.logSearch, "контроль")
+        PanelClick(p.logLatest)
+        PanelCheck(p.logLive.Value && p.logKind.Value = 2 && p.logSearch.Value == "контроль"
+            && InStr(UI.logEdit.Value, "последнее событие") && !InStr(UI.logEdit.Value, "Вторая строка")
+            && p.logScope.Value = "Показано: 1 из 300", "«К новым» возвращает live, не сбрасывая фильтры")
+        copied := A_Clipboard, disk := FileRead(CFG.logFile, "UTF-8")
+        PanelType(p.logSearch, "несуществующая строка")
+        PanelCheck(!p.logCopy.Enabled && !PanelCopyLogView() && A_Clipboard == copied, "пустой поиск не затирает буфер подсказкой")
+        PanelClick(p.logClear)
+        PanelCheck(p.logKind.Value = 2 && p.logSearch.Value == "несуществующая строка" && !p.logCopy.Enabled
+            && InStr(p.logNote.Value, "run.log остался") && FileRead(CFG.logFile, "UTF-8") == disk
+            && FileRead(CFG.iniFile) == ini && !ST.running && ST.inputEpoch = epoch
+            , "просмотр и копирование не меняют файл, профиль или состояние ввода")
+        PanelClick(p.logReset)
+        PanelChooseCombo(p.logKind, 1)
+    } finally A_Clipboard := clipboard
 }
 
 TestPanelTheme() {

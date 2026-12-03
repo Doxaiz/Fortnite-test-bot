@@ -919,7 +919,7 @@ global SC := {
 ; ============================================================================
 ;              АВТОЗАПУСК (до первой функции — так гарантированно выполнится)
 ; ============================================================================
-global LogBuf := []
+global LogBuf := [], LogSequence := 0
 global UI := {gui: 0, status: 0, logEdit: 0, visible: false, hkKeys: [], hkActive: Map(), hkReady: false
     , keyGui: 0, keyEditor: 0, afkGui: 0, afk: 0, extGui: 0, extra: 0
     , panel: 0, detailGui: 0, detailOpen: false, mainSize: "", afkCoordDraft: 0, trayModeMenu: 0, trayTimerMenu: 0, trayPerfMenu: 0, trayStartItem: ""}
@@ -973,24 +973,21 @@ FormaBuildInfo() {
 }
 
 Log(msg) {
-    global CFG, LogBuf, UI
-    LogBuf.Push(FormatTime(, "HH:mm:ss") "  " msg)
-    if (LogBuf.Length > 300)
-        LogBuf.RemoveAt(1, LogBuf.Length - 300)
+    global CFG, LogBuf, LogSequence, UI
+    time := FormatTime(, "yyyy-MM-dd HH:mm:ss")
+    prev := Critical("On")
     try {
-        FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") "  " msg "`n", CFG.logFile, "UTF-8")
-    } catch {
-    }
-    try {
+        LogBuf.Push(SubStr(time, 12) "  " msg)
+        if (LogBuf.Length > 300)
+            LogBuf.RemoveAt(1, LogBuf.Length - 300)
+        LogSequence += 1
         p := UI.panel
-        if p {
-            if (UI.visible && p.view = "log" && !p.logSnapshot)
-                p.logDirty := true
-        } else if (UI.logEdit && UI.visible) {
-            RefreshLog()
-        }
-    } catch {
-    }
+        if (p && UI.visible && p.view = "log")
+            p.logDirty := true
+    } finally Critical(prev)
+    try FileAppend(time "  " msg "`n", CFG.logFile, "UTF-8")
+    if (!UI.panel && UI.logEdit && UI.visible)
+        RefreshLog()
 }
 
 RefreshLog() {
@@ -12690,58 +12687,155 @@ PanelBuildCoords() {
 PanelBuildLog() {
     global UI
     p := UI.panel, p.buildView := "log"
-    PanelText([198, 109, 381, 29], "До 300 событий текущего запуска.", 10, "norm", "muted", "card", "+0x200")
-    PanelButton([610, 107, 119, 31], "Найти run.log", OnOpenFolder, , , , 9)
-    PanelButton([739, 107, 131, 31], "Очистить экран", OnPanelClearLog, , , , 9, "ClearView")
+    PanelText([198, 109, 346, 29], "До 300 событий текущего запуска.", 10, "norm", "muted", "card", "+0x200")
+    p.logCopy := PanelButton([550, 107, 181, 31], "Копировать показанное", PanelCopyLogView, , , , 9, "LogCopy")
+    PanelButton([741, 107, 129, 31], "Найти run.log", OnOpenFolder, , , , 9)
 
-    PanelText([198, 156, 53, 26], "Поиск", 10, "bold", "muted", "card", "+0x200")
-    p.logSearch := PanelAdd("Edit", [258, 154, 298, 29], "", 10, "norm", "ink", "well", "-Multi -E0x200 +Border Limit128")
+    PanelText([198, 155, 52, 25], "Поиск", 10, "bold", "muted", "card", "+0x200")
+    p.logSearch := PanelAdd("Edit", [254, 153, 194, 29], "", 10, "norm", "ink", "well", "-Multi -E0x200 +Border Limit128")
     cue := "Время или текст события"
     SendMessage(0x1501, 0, StrPtr(cue), p.logSearch) ; EM_SETCUEBANNER
-    p.logSearch.OnEvent("Change", PanelInvoke.Bind(RefreshLog))
-    p.logReset := PanelButton([566, 154, 141, 29], "Сбросить поиск", PanelResetLogSearch, , , , 9)
-    p.logLive := PanelAdd("CheckBox", [722, 154, 148, 29], "Автообновление", 9, "norm", "ink", "card", "Checked")
+    p.logSearch.OnEvent("Change", PanelChangeLogFilter)
+    p.logReset := PanelButton([458, 153, 127, 29], "Сбросить поиск", PanelResetLogSearch, , , , 9)
+    p.logKind := PanelCombo([595, 154, 275, 28], ["Все события", "Предупреждения и ошибки"])
+    p.logKind.OnEvent("Change", PanelChangeLogFilter)
+
+    p.logScope := PanelText([198, 193, 514, 22], "", 9, "norm", "muted", "card", "+0x200")
+    p.logLive := PanelAdd("CheckBox", [722, 190, 148, 27], "Автообновление", 9, "norm", "ink", "card", "Checked")
     p.logLive.OnEvent("Click", PanelSetLogLive)
-    p.logScope := PanelText([198, 194, 672, 19], "", 9, "norm", "muted")
-    UI.logEdit := PanelAdd("Edit", [198, 220, 672, 330], "", 10, "norm", "ink", "well", "ReadOnly VScroll -E0x200")
+    UI.logEdit := PanelAdd("Edit", [198, 225, 672, 275], "", 10, "norm", "ink", "well", "ReadOnly VScroll -E0x200 +0x100")
+    p.logNote := PanelText([198, 514, 393, 43], "", 9, "norm", "muted")
+    p.logLatest := PanelButton([598, 516, 132, 33], "К новым", PanelLogLatest, , , , 9, "LogLatest")
+    p.logClear := PanelButton([740, 516, 130, 33], "Очистить экран", OnPanelClearLog, , , , 9, "ClearView")
 }
 
-PanelRenderLog() {
-    global LogBuf, UI
-    p := UI.panel, p.logDirty := false
-    snapshot := p.logSnapshot, lines := snapshot ? snapshot : LogBuf.Clone()
-    raw := p.logSearch.Value, query := Trim(raw), shown := 0, text := ""
+PanelLogHasSelection(control) {
+    ; Указатели дают полные индексы, даже если текст длиннее 64 КиБ.
+    start := 0, end := 0
+    DllCall("user32\SendMessageW", "Ptr", control.Hwnd, "UInt", 0xB0, "UInt*", &start, "UInt*", &end, "Ptr") ; EM_GETSEL
+    return start != end
+}
+
+PanelLogMatches(line, query, warnings) {
+    ; Уровень определяется меткой в начале сообщения, не словом «ошибка» в описании.
+    if (warnings && !RegExMatch(line, "^\d{2}:\d{2}:\d{2}  \[!{1,2}\]"))
+        return false
+    ; Locale учитывает регистр кириллицы, в отличие от режима false.
+    return query = "" || InStr(line, query, "Locale")
+}
+
+PanelLogStatus() {
+    global LogBuf, LogSequence, UI
+    p := UI.panel, pending := Max(0, LogSequence - p.logSeen)
+    mode := p.logLive.Value ? (p.logHeld ? "Выделение сохранено" : "") : "Просмотр зафиксирован"
+    PanelPut(p.logScope, "Показано: " p.logShown " из " p.logRows.Length (mode != "" ? "  ·  " mode "  ·  Новых: " pending : ""))
+    p.logCopy.Enabled := p.logShown > 0
+    p.logLatest.Enabled := p.logShown > 0 || pending > 0
+    p.logClear.Enabled := LogBuf.Length || p.logRows.Length
+    p.logReset.Enabled := p.logSearch.Value != ""
+    PanelPut(p.logNote, p.logMessage != "" ? p.logMessage : "Копия может содержать пути и другие личные данные.")
+}
+
+PanelRenderLog(force := false, tail := false) {
+    global LogBuf, LogSequence, UI
+    p := UI.panel, live := p.logLive.Value
+    p.logDirty := false
+    if !force {
+        if !live || (p.logHeld && PanelLogHasSelection(UI.logEdit)) {
+            ; После снятия выделения следующий тик применит накопившиеся записи.
+            if (live && p.logHeld)
+                p.logDirty := true
+            PanelLogStatus()
+            return
+        }
+    }
+    if live {
+        prev := Critical("On")
+        try sequence := LogSequence, lines := LogBuf.Clone()
+        finally Critical(prev)
+    } else
+        sequence := p.logSeen, lines := p.logRows
+    query := Trim(p.logSearch.Value), warnings := p.logKind.Value = 2, shown := 0, text := ""
     for line in lines {
-        ; Locale учитывает регистр кириллицы, в отличие от режима false.
-        if (query = "" || InStr(line, query, "Locale")) {
+        if PanelLogMatches(line, query, warnings) {
             text .= line "`n"
             shown += 1
         }
     }
-    if !shown
-        text := lines.Length ? "По запросу ничего не найдено." : "Новых событий пока нет."
-    PanelPut(p.logScope, "Показано: " shown " из " lines.Length
-        . (snapshot ? "  ·  Просмотр зафиксирован. Запись в run.log продолжается." : ""))
-    p.logReset.Enabled := (raw != "")
-    if !(p.logText == text) {
-        UI.logEdit.Value := text
-        p.logText := text
-        ; При просмотре всех событий следим за концом, при поиске читаем сверху.
-        SendMessage(0x115, !snapshot && query = "" ? 7 : 6, 0, UI.logEdit) ; WM_VSCROLL
+    display := shown ? text : (lines.Length ? "По запросу ничего не найдено." : "Новых событий пока нет.")
+    changed := !(p.logDisplay == display)
+    if (live && !force && changed && p.logShown && PanelLogHasSelection(UI.logEdit)) {
+        p.logHeld := true, p.logDirty := true
+        PanelLogStatus()
+        return
     }
+    p.logHeld := false, p.logRows := lines, p.logSeen := sequence
+    p.logShown := shown, p.logText := text
+    if changed {
+        UI.logEdit.Value := display
+        p.logDisplay := display
+    }
+    if tail {
+        SendMessage(0xB1, -1, 0, UI.logEdit) ; EM_SETSEL: снять выделение, даже если список не изменился.
+        SendMessage(0x115, 7, 0, UI.logEdit) ; WM_VSCROLL / SB_BOTTOM
+    } else if changed {
+        ; При новом поиске начинаем с первого совпадения, при живом списке следим за концом.
+        SendMessage(0x115, live && query = "" && !warnings ? 7 : 6, 0, UI.logEdit)
+    }
+    PanelLogStatus()
+}
+
+PanelChangeLogFilter(*) {
+    global UI
+    p := UI.panel
+    if (!p || p.view != "log")
+        return
+    p.logMessage := ""
+    PanelRenderLog(true)
 }
 
 PanelSetLogLive(source, *) {
-    global LogBuf, UI
-    UI.panel.logSnapshot := source.Value ? 0 : LogBuf.Clone()
-    RefreshLog()
+    global UI
+    p := UI.panel
+    if (!p || p.view != "log")
+        return
+    p.logMessage := ""
+    ; Снимая галочку, фиксируем именно то, что было показано, а не свежий буфер.
+    PanelRenderLog(true, !!source.Value)
 }
 
 PanelResetLogSearch(*) {
     global UI
     UI.panel.logSearch.Value := ""
-    RefreshLog()
+    PanelChangeLogFilter()
     UI.panel.logSearch.Focus()
+}
+
+PanelLogLatest(*) {
+    global UI
+    p := UI.panel
+    if (!p || p.view != "log")
+        return
+    p.logLive.Value := 1
+    p.logMessage := ""
+    PanelRenderLog(true, true)
+}
+
+PanelCopyLogView(*) {
+    global UI
+    p := UI.panel
+    if (!p || p.view != "log" || !p.logShown)
+        return false
+    try {
+        A_Clipboard := p.logText
+        p.logMessage := "Скопировано событий: " p.logShown ". Проверьте личные данные перед отправкой."
+    } catch {
+        p.logMessage := "Не удалось записать в буфер обмена. Выделите текст и нажмите Ctrl+C."
+        PanelLogStatus()
+        return false
+    }
+    PanelLogStatus()
+    return true
 }
 
 PanelBuildFinds() {
@@ -12997,7 +13091,7 @@ BuildGui() {
         , customSize:0, themeWarning:"", settingsWarning:""
         , windowAt:0, windowTarget:0, actionKey:"", actionHwnd:0, actionGeneration:0
         , startupShown:0, startupProbe:0, startupTesting:false
-        , logDirty:false, logSnapshot:0, logText:""
+        , logDirty:false, logHeld:false, logSeen:0, logRows:[], logShown:0, logText:"", logDisplay:"", logMessage:""
         , findingsButtons:Map(), findingsFilter:"all", findingsKey:"", findingsRows:[], findingsCounts:Map(), findingsError:false}
     UI.panel := p
     g.BackColor := p.colors.canvas
@@ -13463,14 +13557,16 @@ OnPanelResetFinds(*) {
 }
 
 OnPanelClearLog(*) {
-    global LogBuf, UI
-    LogBuf := []
+    global LogBuf, LogSequence, UI
     p := UI.panel
-    if p {
-        if p.logSnapshot
-            p.logSnapshot := []
-    }
-    RefreshLog()
+    if (!p || p.view != "log")
+        return
+    prev := Critical("On")
+    try {
+        LogBuf := [], p.logRows := [], p.logSeen := LogSequence, p.logHeld := false
+        p.logMessage := "Экран очищен. run.log остался без изменений."
+        PanelRenderLog(true)
+    } finally Critical(prev)
 }
 
 ShowPanelStatus(*) {
