@@ -119,7 +119,8 @@ PanelPress(control, key) {
 }
 
 PanelType(control, value) {
-    SendMessage(0xC, 0, StrPtr(value), control) ; WM_SETTEXT вызывает EN_CHANGE
+    text := String(value)
+    SendMessage(0xC, 0, StrPtr(text), control) ; WM_SETTEXT вызывает EN_CHANGE
     Sleep(40)
 }
 
