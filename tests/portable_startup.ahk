@@ -135,10 +135,10 @@ TestPortableExe(source, scenario, dll) {
 
 SeedLegacyProfile(folder, ini, logPath) {
     ; Синтетический профиль формата v11.0.11, без [ui], URL и флага автозапуска.
-    settings := [["mode", "botMode", "queue"], ["mode", "dryRun", "1"], ["mode", "cloudGaming", "0"]
+    settings := [["mode", "botMode", "queue"], ["mode", "dryRun", "1"], ["mode", "cloudGaming", "0"], ["mode", "perfProfile", "balanced"]
         , ["keys", "start", "F10"], ["keys", "dry", "^F9"], ["keys", "menu", "^F1"], ["keys", "cover", "v"]
         , ["afk", "matchMaxMin", "17.25"], ["afk", "lobbyDelaySec", "37"], ["afk", "stopAfterMin", "77.5"]
-        , ["afk", "maxRounds", "13"], ["afk", "macroInQueue", "0"]
+        , ["afk", "maxRounds", "13"], ["afk", "macroInQueue", "0"], ["afk", "sleepAction", "wait"]
         , ["mode", "teamSafe", "1"], ["mode", "squadAutoLeave", "1"], ["mode", "bg", "1"], ["mode", "smartRestore", "1"]
         , ["coords", "coordRefW", "1600"], ["coords", "coordRefH", "900"], ["coords", "playNormX", "0.13753"]
         , ["xp", "xpAction", "hold_lmb"], ["xp", "xpActionSec", "41"], ["xp", "coinRemindMin", "2.75"]
@@ -174,6 +174,7 @@ CheckLoadedLegacyProfile(win, text, version, pid, ini) {
     dialog := WinWait("FORMA v" version " — дополнительные настройки ahk_pid " pid, , 4)
     PortableCheck(dialog, "не открылся диалог с точными лимитами")
     CheckPortableNumericFields(dialog, [17.25, 37, 77.5, 13], "Старые лимиты")
+    CheckPortableAfkTabs(win, dialog, ini)
     HidePortableDialog(dialog)
     ClickPortableButton(win, "Координаты кнопок  ›")
     ChoosePortableOption(win, "База профиля")
@@ -182,6 +183,11 @@ CheckLoadedLegacyProfile(win, text, version, pid, ini) {
     PortableCheck(WinWait("ahk_id " dialog, , 4), "не открылся редактор координат")
     WaitForPortableText("ahk_id " dialog, "Базовое разрешение:", true)
     CheckPortableNumericFields(dialog, [Round(0.13753 * 1600)], "Старая точка «Играть»")
+    afk := IniRead(ini, "afk"), mode := IniRead(ini, "mode")
+    ClickPortableButton("ahk_id " dialog, "Сохранить координаты")
+    WaitForPortableText("ahk_id " dialog, "Координаты сохранены.", true)
+    PortableCheck(IniRead(ini, "afk") == afk && IniRead(ini, "mode") == mode
+        && IniRead(ini, "coords", "playNormX") = "0.13753", "сохранение координат не меняет лимиты, режим или точную точку")
     HidePortableDialog(dialog)
     ClickPortableButton(win, "‹  Дополнительно")
     WaitForPortableText(win, "XP, маршрут и Discord…", true)
@@ -195,6 +201,41 @@ CheckLoadedLegacyProfile(win, text, version, pid, ini) {
     ClickPortableButton(win, "Находки")
     WaitForPortableText(win, "Всего: 7", true)
     WaitForPortableText(win, "Старая находка FORMA (тест)")
+}
+
+CheckPortableAfkTabs(win, dialog, ini) {
+    target := "ahk_id " dialog, edit := 0
+    for control in WinGetControlsHwnd(target) {
+        if (WinGetClass("ahk_id " control) = "Edit" && DllCall("user32\IsWindowVisible", "Ptr", control, "Int")
+            && ControlGetText(control) = "17.25") {
+            edit := control
+            break
+        }
+    }
+    PortableCheck(edit, "не найден старый лимит матча")
+    before := FileRead(ini)
+    ControlSetText("?", edit)
+    ClickPortableButton(target, "Сохранить лимиты")
+    WaitForPortableText(target, "Введите число:")
+    PortableCheck(FileRead(ini) == before, "ошибочный лимит не меняет профиль")
+    coords := IniRead(ini, "coords"), keys := IniRead(ini, "keys"), xp := IniRead(ini, "xp")
+    ClickPortableButton(win, "Окно и ЦП…")
+    profile := FindPortableChoice(target, "Сбалансированный (85 мс)")
+    PortableCheck(SendMessage(0x147, 0, 0, , "ahk_id " profile.hwnd) = profile.index
+        && ControlGetText(edit) = "?", "профиль ЦП загружен и открытие другой вкладки не стирает черновик")
+    for item in [["Экономия ЦП (150 мс)", "low_cpu"], ["Сбалансированный (85 мс)", "balanced"]] {
+        ChoosePortableOption(target, item[1])
+        WaitForPortableText(target, "Сохраняет только эту вкладку.", true)
+        ClickPortableButton(target, "Сохранить параметры окна")
+        WaitForPortableText(target, "Параметры окна и ЦП сохранены.", true)
+        PortableCheck(IniRead(ini, "mode", "perfProfile") = item[2] && IniRead(ini, "afk", "sleepAction") = "wait"
+            && IniRead(ini, "afk", "matchMaxMin") = "17.25" && IniRead(ini, "afk", "stopAfterMin") = "77.5"
+            && IniRead(ini, "coords") == coords && IniRead(ini, "keys") == keys && IniRead(ini, "xp") == xp
+            , "EXE сохраняет окно независимо от ошибочных лимитов и не пишет другие вкладки")
+    }
+    ClickPortableButton(win, "Матчи и лимиты…")
+    WaitForPortableText(target, "Введите число:")
+    PortableCheck(ControlGetText(edit) = "?", "ошибку видно при возвращении к лимитам")
 }
 
 CheckPortableShortcuts(win, pid, ini) {

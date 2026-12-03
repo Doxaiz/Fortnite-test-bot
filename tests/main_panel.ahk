@@ -64,7 +64,7 @@ RunPanelTests() {
         FileAppend("DPI: " A_ScreenDPI " · scale: " UI.panel.scale "`n", "*", "UTF-8-RAW")
         TestPanelWindows(folder)
         FileAppend("OK: TestPanelWindows`n", "*", "UTF-8-RAW")
-        for test in [TestPanelNavigation, TestPanelJournal, TestPanelTheme, TestPanelSettings, TestPanelCoordinates
+        for test in [TestPanelNavigation, TestPanelJournal, TestPanelTheme, TestPanelSettings, TestPanelAfkIsolation, TestPanelCoordinates
             , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelExtraXp, TestPanelExtraRoute, TestPanelExtraDiscord, TestPanelShortcuts
             , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport, TestPanelStartupProbe
             , TestPanelFallback, TestPanelShortcutRegistrations] {
@@ -518,42 +518,127 @@ TestPanelSettings() {
 
     PanelSelectAdvanced()
     PanelClick(UI.btnAfk)
-    PanelCheck(UI.afkTabs.Value = 1 && UI.edStopMin.Value = 60 && UI.cbTeam.Value && UI.cbSquad.Value
-        && PanelIsVisible(UI.edMatchMin) && !PanelIsVisible(UI.ddPerf) && !PanelIsVisible(UI.edPlayX), "лимиты, отряд и окно разнесены по вкладкам")
-    UI.afkTabs.Value := 2
-    PanelCheck(PanelIsVisible(UI.ddPerf) && !PanelIsVisible(UI.edMatchMin), "дополнительная вкладка окна и ЦП")
-    UI.afkTabs.Value := 3
+    d := UI.afk
+    PanelCheck(d.tabs.Value = 1 && UI.edStopMin.Value = 60 && UI.cbTeam.Value && UI.cbSquad.Value
+        && PanelIsVisible(d.save[1]) && !PanelIsVisible(d.save[2]) && !PanelIsVisible(d.save[3])
+        && PanelIsVisible(UI.edMatchMin) && !PanelIsVisible(UI.ddPerf) && !PanelIsVisible(UI.edPlayX), "у каждой вкладки своя кнопка сохранения")
+    PanelSwitchAfk(2)
+    PanelCheck(PanelIsVisible(UI.ddPerf) && !PanelIsVisible(UI.edMatchMin) && PanelIsVisible(d.save[2]), "отдельная вкладка окна и ЦП")
+    PanelChooseCombo(UI.ddPerf, 3)
+    PanelSwitchAfk(3)
     PanelCheck(PanelIsVisible(UI.edPlayX) && !PanelIsVisible(UI.ddPerf) && UI.ddResPreset.Value = 5
         && UI.edPlayX.Value = Round(0.13753 * 1600), "нештатная база координат не подменяется Full HD")
-    UI.afkTabs.Value := 1
-    before := FileRead(ini)
+    PanelType(UI.edPlayX, "?") ; Ошибочный скрытый черновик не мешает сохранению другой вкладки.
+    PanelSwitchAfk(1)
+    before := FileRead(ini), coords := IniRead(ini, "coords"), prof := CFG.perfProfile
     UI.edLobbySec.Value := "46", UI.edMatchMin.Value := "?"
-    OnSaveAfkSettings()
-    PanelCheck(CFG.matchMaxMin = 17 && CFG.lobbyDelaySec = 25 && FileRead(ini) == before && InStr(UI.afkResult.Value, "число")
-        , "нечисловой ввод отменяет сохранение всего диалога")
+    PanelClick(d.save[1])
+    PanelCheck(CFG.matchMaxMin = 17 && CFG.lobbyDelaySec = 25 && FileRead(ini) == before && InStr(d.notice[1].Value, "число")
+        , "нечисловой лимит оставляет профиль неизменным")
     UI.edMatchMin.Value := "17,25", UI.edStopMin.Value := "99.5", UI.edMaxRounds.Value := "999"
+    UI.edMmRec.Value := "?"
+    PanelClick(d.save[1])
+    PanelCheck(FileRead(ini) == before && InStr(d.notice[1].Value, "ошибки очереди"), "ошибочный таймер восстановления не заменяется нулём")
+    UI.edMmRec.Value := "45"
     PanelClick(UI.cbTeam)
     PanelClick(UI.cbSquad)
-    PanelCheck(CFG.teamSafe && CFG.squadAutoLeave && FileRead(ini) == before, "флаги отряда применяются явно при сохранении")
+    PanelCheck(CFG.teamSafe && CFG.squadAutoLeave && FileRead(ini) == before, "флаги отряда применяются только при сохранении")
     ST.running := true
     try {
-        OnSaveAfkSettings()
-        PanelCheck(FileRead(ini) == before && InStr(UI.afkResult.Value, "Остановите сеанс"), "подробные настройки нельзя применить во время сеанса")
-    } finally ST.running := false
-    OnSaveAfkSettings()
-    PanelCheck(InStr(UI.afkResult.Value, "сохранены") && !CFG.teamSafe && !CFG.squadAutoLeave
-        && IniRead(ini, "mode", "teamSafe") = 0 && IniRead(ini, "mode", "squadAutoLeave") = 0
-        , "новое местоположение переключателей не меняет ключи профиля")
-    for i, key in ["matchMaxMin", "lobbyDelaySec", "stopAfterMin", "maxRounds"] {
-        value := [17.25, 46, 99.5, 500][i]
-        PanelCheck(CFG.%key% = value && Number(IniRead(ini, "afk", key)) = value, "сохранён подробный лимит " key)
+        UpdateUiStatus()
+        PanelCheck(!OnSaveAfkSettings(1) && !d.save[1].Enabled && !UI.edStopMin.Enabled && FileRead(ini) == before
+            && InStr(d.notice[1].Value, "Остановите сеанс"), "подробные настройки защищены во время сеанса")
+    } finally {
+        ST.running := false
+        UpdateUiStatus()
     }
-    PanelCheck(CFG.coordRefW = 1600 && CFG.coordRefH = 900 && CFG.playNormX = 0.13753
-        && Number(IniRead(ini, "coords", "playNormX")) = 0.13753 && IniRead(ini, "legacy", "keep") = "не менять"
-        && IniRead(ini, "keys", "start") = "F10" && IniRead(ini, "ui") == theme, "неизменённые координаты и старые параметры остались в профиле")
+    PanelClick(d.save[1])
+    PanelCheck(InStr(d.notice[1].Value, "сохранены") && !CFG.teamSafe && !CFG.squadAutoLeave
+        && IniRead(ini, "mode", "teamSafe") = 0 && IniRead(ini, "mode", "squadAutoLeave") = 0
+        , "настройки матчей сохранены в прежних разделах [mode] и [afk]")
+    for i, key in ["matchMaxMin", "lobbyDelaySec", "stopAfterMin", "maxRounds", "mmRecoverSec"] {
+        value := [17.25, 46, 99.5, 500, 90][i]
+        PanelCheck(CFG.%key% = value && Number(IniRead(ini, "afk", key)) = value, "сохранён лимит " key)
+    }
+    PanelCheck(CFG.coordRefW = 1600 && CFG.coordRefH = 900 && CFG.playNormX = 0.13753 && IniRead(ini, "coords") == coords
+        && UI.edPlayX.Value = "?" && CFG.perfProfile = prof && UI.ddPerf.Value = 3
+        && IniRead(ini, "legacy", "keep") = "не менять" && IniRead(ini, "keys") == keys && IniRead(ini, "ui") == theme
+        , "неактивные вкладки и их черновики не переписаны")
     HideAfkSettings()
     PanelSelectView("settings")
     PanelCheck(p.stopChoice.Text = "Свой лимит: 99.5 мин", "точный лимит из диалога отображается на обычной странице")
+}
+
+PanelSwitchAfk(page) {
+    global UI
+    UI.afkTabs.Value := page
+    OnAfkTabChange() ; Программная установка Value не посылает событие нативной вкладки.
+}
+
+TestPanelAfkIsolation() {
+    global CFG, ST, UI
+    ini := CFG.iniFile, original := CFG.Clone(), epoch := ST.inputEpoch
+    PanelSelectAdvanced()
+    PanelClick(UI.btnAfk)
+    d := UI.afk, missing := "<missing>", afkBefore := Map(), sections := Map()
+    for name in ["matchMaxMin", "lobbyDelaySec", "maxRounds", "endAction", "finishMatch", "mmRecoverSec", "macroInQueue"]
+        afkBefore[name] := IniRead(ini, "afk", name, missing)
+    for name in ["coords", "keys", "ui", "xp", "webhook", "stats", "legacy"]
+        sections[name] := IniRead(ini, name, , missing)
+    PanelType(UI.edMatchMin, "?")
+    PanelType(UI.edLobbySec, "22")
+    PanelClick(d.save[1])
+    PanelCheck(InStr(d.notice[1].Value, "Введите число"), "сообщение проверки остаётся у лимитов")
+    PanelClick(UI.btnWindow)
+    PanelCheck(d.tabs.Value = 2 && UI.edMatchMin.Value = "?" && UI.edLobbySec.Value = "22"
+        && PanelIsVisible(d.save[2]) && !PanelIsVisible(d.save[1]) && !PanelIsVisible(d.save[3])
+        , "прямой вход меняет вкладку, но не перезаписывает существующие черновики")
+    PanelChooseCombo(UI.ddSleepAct, 3)
+    before := FileRead(ini)
+    PanelCheck(!OnSaveAfkSettings(1) && FileRead(ini) == before, "запоздалая кнопка с другой вкладки ничего не пишет")
+    SetPerfPreset("balanced") ; Тот же игровой профиль, что выбирается из трея, без перезаписи остальных полей.
+    PanelCheck(UI.ddPerf.Value = 2 && UI.ddSleepAct.Value = 3 && UI.edMatchMin.Value = "?"
+        && CFG.sleepAction = original.sleepAction && IniRead(ini, "mode", "perfProfile") = "balanced"
+        && IniRead(ini, "afk", "sleepAction", missing) != "wait", "пресет ЦП меняет только свой ключ и сохраняет чужие черновики")
+    PanelChooseCombo(UI.ddPerf, 3)
+    before := FileRead(ini)
+    ST.macroRecordAt := A_TickCount + 60000 ; Только состояние, не таймер и не запись ввода.
+    try {
+        UpdateUiStatus()
+        PanelCheck(!d.save[2].Enabled && !UI.ddPerf.Enabled && !OnSaveAfkSettings(2) && FileRead(ini) == before
+            , "нельзя применить вкладку во время отсчёта записи маршрута")
+    } finally {
+        ST.macroRecordAt := 0
+        UpdateUiStatus()
+    }
+    CFG.iniFile := ini "\не существующий каталог\forma.ini"
+    try {
+        PanelClick(d.save[2])
+        PanelCheck(CFG.perfProfile = "low_cpu" && CFG.loopMs = 150 && CFG.sleepAction = "wait"
+            && InStr(d.notice[2].Value, "не полностью сохранено") && FileRead(ini) == before
+            , "ошибка записи не выдаётся за сохранение и не портит прежний профиль")
+    } finally CFG.iniFile := ini
+    PanelClick(d.save[2])
+    PanelCheck(InStr(d.notice[2].Value, "сохранены") && IniRead(ini, "mode", "perfProfile") = "low_cpu"
+        && IniRead(ini, "afk", "sleepAction") = "wait" && !UI.panel.settingsWarning
+        , "профиль можно дописать после восстановления доступа")
+    PanelSwitchAfk(1)
+    PanelCheck(UI.edMatchMin.Value = "?" && UI.edLobbySec.Value = "22" && InStr(d.notice[1].Value, "Введите число")
+        , "валидная вкладка сохранилась независимо от ошибки на скрытой вкладке")
+    SetStopTimerPreset(original.stopAfterMin)
+    PanelCheck(UI.edMatchMin.Value = "?" && UI.edLobbySec.Value = "22" && Number(UI.edStopMin.Value) = original.stopAfterMin
+        , "пресет автостопа обновляет ровно свой черновик")
+    for key, value in afkBefore
+        PanelCheck(IniRead(ini, "afk", key, missing) == value, "настройка окна не пишет чужой ключ [afk] " key)
+    for section, value in sections
+        PanelCheck(IniRead(ini, section, , missing) == value, "настройка окна не пишет раздел [" section "]")
+    PanelCheck(!ST.running && !ST.pickActive && ST.inputEpoch = epoch && CFG.matchMaxMin = original.matchMaxMin
+        && CFG.lobbyDelaySec = original.lobbyDelaySec && CFG.botMode = original.botMode, "сохранение окна не меняет сеанс или лимиты")
+    HideAfkSettings()
+    ShowAfkSettings(1)
+    PanelCheck(Number(UI.edMatchMin.Value) = original.matchMaxMin && Number(UI.edLobbySec.Value) = original.lobbyDelaySec
+        , "при новом открытии загружаются сохранённые поля, а не отброшенный черновик")
+    HideAfkSettings()
 }
 
 CheckPanelCoordPoints(w, h) {
@@ -692,8 +777,26 @@ TestPanelCoordEditor() {
         UpdateUiStatus()
     }
     PanelClick(p.editCoords)
+    d := UI.afk
     PanelCheck(PanelIsVisible(UI.afkGui) && UI.afkTabs.Value = 3 && PanelIsVisible(UI.edPlayX) && !PanelIsVisible(UI.edMatchMin)
         && UI.ddResPreset.Value = 5 && Number(UI.edPlayX.Value) = Round(point * w), "редактор открыт на точной базе профиля")
+    PanelCheck(d.coordSize.Value = "База черновика: " w " × " h, "точный размер виден в редакторе")
+    PanelType(UI.edPlayX, "?")
+    PanelChooseCombo(UI.ddResPreset, 2)
+    PanelCheck(UI.ddResPreset.Value = 5 && UI.edPlayX.Value = "?" && !OnSaveAfkSettings(3) && FileRead(CFG.iniFile) == ini
+        && InStr(d.notice[3].Value, "число"), "при ошибке не меняются черновик, база расчёта и настройки")
+    PanelType(UI.edPlayX, Round(point * w))
+    PanelChooseCombo(UI.ddResPreset, 4)
+    PanelCheck(InStr(d.notice[3].Value, "Используется база профиля") && ReadAfkCoordDraft().w = w
+        , "размер отсутствующего окна не подменяет базу молча")
+    StartCoordPick("play")
+    pick := d.pick
+    PanelCheck(ST.pickActive && pick && !d.save[3].Enabled && PanelIsVisible(d.cancelPick), "отсчёт можно отменить, сохранение временно недоступно")
+    PanelSwitchAfk(1)
+    CoordPickTick(pick) ; Запоздалый таймер не читает мышь после смены вкладки.
+    PanelCheck(!ST.pickActive && !d.pick && !pick.timer && FileRead(CFG.iniFile) == ini, "смена вкладки отменяет выбор точки")
+    PanelSwitchAfk(3)
+    PanelCheck(ReadAfkCoordDraft().playNormX = point && d.save[3].Enabled && !PanelIsVisible(d.cancelPick), "отмена сохраняет прежний черновик")
     PanelChooseCombo(UI.ddResPreset, 2)
     PanelCheck(Number(UI.edPlayX.Value) = Round(point * 2560) && ReadAfkCoordDraft().playNormX = point && CFG.coordRefW = w
         , "смена базы не округляет нормированную точку и не применяется сразу")
@@ -709,10 +812,15 @@ TestPanelCoordEditor() {
     PanelChooseCombo(UI.ddResPreset, 3)
     playY := CFG.playNormY, changedY := 1234
     UI.edPlayY.Value := changedY
-    OnSaveAfkSettings()
+    afk := IniRead(CFG.iniFile, "afk"), mode := IniRead(CFG.iniFile, "mode")
+    PanelSwitchAfk(1)
+    PanelType(UI.edStopMin, "?")
+    PanelSwitchAfk(3)
+    PanelClick(d.save[3])
     PanelCheck(CFG.coordRefW = 3840 && CFG.coordRefH = 2160 && CFG.playNormX = point && CFG.playNormY = Round(changedY / 2160, 5)
         && Number(IniRead(CFG.iniFile, "coords", "coordRefW")) = 3840 && Number(IniRead(CFG.iniFile, "coords", "playNormX")) = point
-        && Number(IniRead(CFG.iniFile, "coords", "playNormY")) = CFG.playNormY, "сохранение применяет только выбранную базу и изменённую точку")
+        && Number(IniRead(CFG.iniFile, "coords", "playNormY")) = CFG.playNormY && UI.edStopMin.Value = "?"
+        && IniRead(CFG.iniFile, "afk") == afk && IniRead(CFG.iniFile, "mode") == mode, "сохранение применяет только базу и точки из [coords]")
     CheckPanelCoordPoints(3840, 2160)
     ; Возвращаем профиль перед остальными тестами.
     CFG.coordRefW := w, CFG.coordRefH := h, CFG.playNormY := playY
@@ -1123,6 +1231,26 @@ TestPanelFinds() {
     PanelCheck(!CFG.totalTokens && !ST.tokensFound && CFG.totalRounds = 13 && ST.rounds = 3
         && IniRead(CFG.iniFile, "stats", "totalTokens") = "0" && FileRead(CFG.tokenFile, "UTF-8") == payload
         && UI.findingsTotal.Value = "Всего: 0" && !p.resetFinds.Enabled, "сброс только счётчиков находок, история и раунды сохранены")
+
+    ini := FileRead(CFG.iniFile), mode := IniRead(CFG.iniFile, "mode"), afk := IniRead(CFG.iniFile, "afk")
+    ST.sessionActiveSec := 21, CFG.totalRuntimeSec := 48
+    ST.running := true
+    try PanelCheck(!OnResetStats() && CFG.totalRounds = 13 && ST.sessionActiveSec = 21,
+        "общий сброс недоступен в запущенном сеансе и не сбрасывает таймер")
+    finally ST.running := false
+    for id in [7, 6] {
+        reply := PanelAnswerConfirm.Bind("FORMA — сброс статистики", id)
+        SetTimer(reply, 90)
+        try reset := OnResetStats()
+        finally SetTimer(reply, 0)
+        if (id = 7)
+            PanelCheck(!reset && CFG.totalRounds = 13 && ST.rounds = 3 && FileRead(CFG.iniFile) == ini, "отказ от общего сброса ничего не меняет")
+        else
+            PanelCheck(reset && !CFG.totalRounds && !CFG.totalRuntimeSec && !ST.rounds && !ST.sessionActiveSec
+                && IniRead(CFG.iniFile, "stats", "totalRuntimeSec") = "0" && FileRead(CFG.tokenFile, "UTF-8") == payload
+                && IniRead(CFG.iniFile, "mode") == mode && IniRead(CFG.iniFile, "afk") == afk
+                , "подтверждение обнуляет только статистику, не трогая историю и настройки")
+    }
 }
 
 PanelClickConfirm(control, title, answer) {

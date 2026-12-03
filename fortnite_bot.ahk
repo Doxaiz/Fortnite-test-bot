@@ -839,8 +839,6 @@ global ST := {
     coinAlerts:        0,       ; сработало напоминаний о монетах за сессию
     ; Интерактивный захват координат курсором за 3 секунды («Курсор 3с»)
     pickActive:        false,
-    pickKind:          "",      ; "play" | "opt" | "leave"
-    pickLeft:          0,
     ; Встроенный Discord / HTTPS Webhook (WinHTTP COM)
     webhookLastAt:     0,
     webhookSent:       0,
@@ -923,7 +921,7 @@ global SC := {
 ; ============================================================================
 global LogBuf := []
 global UI := {gui: 0, status: 0, logEdit: 0, visible: false, hkKeys: [], hkActive: Map(), hkReady: false
-    , keyGui: 0, keyEditor: 0, afkGui: 0, extGui: 0, extra: 0
+    , keyGui: 0, keyEditor: 0, afkGui: 0, afk: 0, extGui: 0, extra: 0
     , panel: 0, detailGui: 0, detailOpen: false, mainSize: "", afkCoordDraft: 0, trayModeMenu: 0, trayTimerMenu: 0, trayPerfMenu: 0, trayStartItem: ""}
 ; Сквозной мини-HUD поверх игры (F2): прозрачен для мыши, не крадёт фокус, скрыт от захвата
 global HUD := {gui: 0, bar: 0, l1: 0, l2: 0, l3: 0, on: false, lastKey: "", lastPosAt: 0}
@@ -13032,14 +13030,18 @@ CanEditInputSetup() {
     return PanelCanEditSetup() && !ST.pickActive && !ST.macroRec && !ST.macroRecordAt
 }
 
-PanelSavePreference(section, values) {
+PanelSavePreference(section, values) => PanelSavePreferences(Map(section, values))
+
+PanelSavePreferences(sections) {
     global UI
-    ok := true
-    for key, value in values {
-        try IniWrite(value, IniPath(), section, key)
-        catch as e {
-            ok := false
-            Log("[!] Не удалось сохранить [" section "] " key " в forma.ini" (section = "webhook" ? "." : ": " e.Message))
+    ok := true, ini := IniPath()
+    for section, values in sections {
+        for key, value in values {
+            try IniWrite(value, ini, section, key)
+            catch as e {
+                ok := false
+                Log("[!] Не удалось сохранить [" section "] " key " в forma.ini" (section = "webhook" ? "." : ": " e.Message))
+            }
         }
     }
     if UI.panel
@@ -13194,10 +13196,10 @@ PanelUpdateCoords(*) {
     PanelPut(p.coordNote, note)
     for i, point in [[CFG.playNormX, CFG.playNormY], [CFG.optNormX, CFG.optNormY], [CFG.leaveNormX, CFG.leaveNormY]]
         PanelPut(p.coordValues[i], Round(point[1] * ref.w) "  /  " Round(point[2] * ref.h))
-    canEdit := PanelCanEditSetup()
+    canEdit := CanEditInputSetup()
     p.editCoords.Enabled := canEdit
     PanelPut(p.coordEditHint, canEdit ? "Предпросмотр не меняет профиль. Точки из редактора применяются после сохранения."
-        : "Предпросмотр доступен без изменений. Чтобы изменить точки, остановите сеанс.")
+        : "Предпросмотр доступен. Чтобы изменить точки, остановите сеанс или завершите текущее действие.")
 }
 
 PanelMatchClock(now) {
@@ -13411,6 +13413,7 @@ UpdateUiStatus() {
     global CFG, ST, UI
     UpdateStatus()
     RefreshExtraSettings(false)
+    RefreshAfkSettings()
     RefreshKeySettings()
     p := UI.panel
     if (!p || !UI.visible)
@@ -13486,129 +13489,245 @@ HidePanelStatus(*) {
         UI.detailGui.Hide()
 }
 
+; Один набор ключей профиля на вкладку. Имена и разделы ini остаются прежними.
+AfkNumbers() {
+    static fields := [["matchMaxMin", "edMatchMin", "Лимит матча, мин (0 — до конца)", 0, 180, false]
+        , ["lobbyDelaySec", "edLobbySec", "Пауза в лобби, с (0 — без ожидания)", 0, 600, true]
+        , ["stopAfterMin", "edStopMin", "Автостоп, мин (0 — выключен)", 0, 1440, false]
+        , ["maxRounds", "edMaxRounds", "Лимит раундов (0 — без лимита)", 0, 500, true]
+        , ["squadGraceSec", "edSquadGrace", "Пауза отряда, с", 10, 300, true]
+        , ["mmRecoverSec", "edMmRec", "Ожидание ошибки очереди, с", 0, 900, true]]
+    return fields
+}
+
+AfkChecks(page) {
+    static match := [["queueAntiAfk", "cbQueueAfk", "afk", "Движение в AFK-очереди"]
+        , ["finishMatch", "cbFinishMatch", "afk", "Доиграть при автостопе"]
+        , ["waitSquadOnDeath", "cbWaitSquad", "afk", "Ждать отряд / возрождение"]
+        , ["stopOnToken", "cbStopTok", "afk", "Стоп при находке жетона"]
+        , ["teamSafe", "cbTeam", "mode", "Бой вручную в «Авто-игре»"]
+        , ["squadAutoLeave", "cbSquad", "mode", "Выходить, если отряд пуст"]]
+    static window := [["cloudGaming", "cbCloud", "mode", "Облако (GFN / Xbox / Luna)"]
+        , ["miniHudStart", "cbMiniStart", "afk", "Показывать мини-HUD при старте"]
+        , ["keepAwake", "cbAwake", "afk", "Не давать Windows уходить в сон"]
+        , ["hideFromCapture", "cbHideCap", "afk", "Скрывать окна FORMA от захвата"]
+        , ["audioAlert", "cbAlert", "afk", "Звуковые сигналы FORMA"]
+        , ["treasureHour", "cbTreasure", "afk", "Учитывать «Час сокровищ» в оценке шанса"]]
+    return page = 1 ? match : window
+}
+
+AfkChoices(page) {
+    static match := [["endAction", "ddEndAct", "afk", "На экране итогов матча:"
+        , [["play_again", "Играть снова (резерв «В лобби»)"], ["lobby_only", "Всегда выходить в лобби (Squad)"]]]
+        , ["stopAction", "ddStopAct", "afk", "После автостопа сеанса:"
+        , [["none", "Ничего не делать"], ["close_game", "Закрыть Fortnite (отсчёт 15 с)"], ["sleep_pc", "Спящий режим ПК (отсчёт 15 с)"]]]]
+    static window := [["perfProfile", "ddPerf", "mode", "Профиль нагрузки на ЦП:"
+        , [["fast", "Быстрый (50 мс)"], ["balanced", "Сбалансированный (85 мс)"], ["low_cpu", "Экономия ЦП (150 мс)"]]]
+        , ["sleepAction", "ddSleepAct", "afk", "Спящий режим Fortnite:"
+        , [["wake", "Нажать «Продолжить игру»"], ["stop", "Остановить FORMA"], ["wait", "Ждать без нажатий"]]]]
+    return page = 1 ? match : window
+}
+
 ShowAfkSettings(page := 1, *) {
     global UI
-    CancelCoordPick(false)
-    if UI.afkGui {
+    if !UI.afk
+        BuildAfkSettings()
+    d := UI.afk
+    if !d.open {
+        d.open := true
         SyncAfkFields()
-        UI.afkTabs.Value := page
-        UI.afkResult.Value := PanelCanEditSetup() ? "Изменения применяются только при сохранении." : "Остановите сеанс перед сохранением."
-        UI.afkGui.Show()
-        return
     }
-    g := Gui("-MaximizeBox", FormaTitle() " — дополнительные настройки")
-    g.BackColor := "F6F7F9", UI.afkGui := g
-    g.SetFont("s11 bold", "Segoe UI")
-    g.AddText("x18 y11 w510 h23", "Настройки по задаче")
-    g.SetFont("s9 norm", "Segoe UI")
-    tab := UI.afkTabs := g.AddTab3("x18 y43 w556 h401", ["Матчи и лимиты", "Окно и ЦП", "Координаты"])
-    tab.UseTab(1)
-    for i, spec in [["edMatchMin", "Лимит матча, мин (0 = до конца)"]
-        , ["edLobbySec", "Пауза в лобби, с (0 = без ожидания)"]
-        , ["edStopMin", "Автостоп, мин (0 = выключен)"]
-        , ["edMaxRounds", "Лимит раундов (0 = без лимита)"]] {
-        y := 80 + (i - 1) * 30
-        g.AddText("x34 y" (y + 3) " w335 h23", spec[2])
-        UI.%spec[1]% := g.AddEdit("x371 y" y " w184 h24 Center Limit8")
-    }
-    g.AddText("x34 y204 w234 h22", "На экране итогов матча:")
-    UI.ddEndAct := g.AddDropDownList("x269 y200 w286 Choose1"
-        , ["Играть снова (резерв «В лобби»)", "Всегда выходить в лобби (Squad)"])
-    g.AddText("x34 y234 w234 h22", "После автостопа сеанса:")
-    UI.ddStopAct := g.AddDropDownList("x269 y230 w286 Choose1"
-        , ["Ничего не делать", "Закрыть Fortnite (отсчёт 15 с)", "Спящий режим ПК (отсчёт 15 с)"])
-    g.AddText("x34 y266 w177 h22", "Пауза отряда, с")
-    UI.edSquadGrace := g.AddEdit("x214 y262 w55 h24 Center Limit8")
-    g.AddText("x292 y266 w201 h22", "Ожидание ошибки очереди, с")
-    UI.edMmRec := g.AddEdit("x501 y262 w54 h24 Center Limit8")
-    for i, spec in [["cbQueueAfk", "Движение в AFK-очереди"], ["cbFinishMatch", "Доиграть при автостопе"]
-        , ["cbWaitSquad", "Ждать отряд / возрождение"], ["cbStopTok", "Стоп при находке жетона"]
-        , ["cbTeam", "Бой вручную в «Авто-игре»"], ["cbSquad", "Выходить, если отряд пуст"]] {
-        x := Mod(i - 1, 2) ? 292 : 34, y := 301 + ((i - 1) // 2) * 32
-        UI.%spec[1]% := g.AddCheckbox("x" x " y" y " w245 h24", spec[2])
-    }
+    d.tabs.Value := page
+    OnAfkTabChange()
+    d.gui.Show("w592 h512")
+}
 
-    tab.UseTab(2)
-    g.AddText("x34 y85 w222 h23", "Профиль нагрузки на ЦП:")
-    UI.ddPerf := g.AddDropDownList("x269 y81 w286 Choose1"
-        , ["Быстрый (50 мс)", "Сбалансированный (85 мс)", "Экономия ЦП (150 мс)"])
-    g.AddText("x34 y122 w222 h23", "Спящий режим Fortnite:")
-    UI.ddSleepAct := g.AddDropDownList("x269 y118 w286 Choose1"
-        , ["Нажать «Продолжить игру»", "Остановить FORMA", "Ждать без нажатий"])
-    for i, spec in [["cbCloud", "Облако (GFN / Xbox / Luna)"], ["cbMiniStart", "Показывать мини-HUD при старте"]
-        , ["cbAwake", "Не давать Windows уходить в сон"], ["cbHideCap", "Скрывать окна FORMA от захвата"]
-        , ["cbAlert", "Звуковой сигнал"], ["cbTreasure", "Час сокровищ"]]
-        UI.%spec[1]% := g.AddCheckbox("x34 y" (160 + (i - 1) * 31) " w521 h24", spec[2])
+AfkTrack(page, control, event := "Change") {
+    global UI
+    UI.afk.edits[page].Push(control)
+    if (event != "")
+        control.OnEvent(event, AfkChanged.Bind(page))
+    return control
+}
+
+BuildAfkSettings() {
+    global UI
+    g := Gui("-MaximizeBox", FormaTitle() " — дополнительные настройки")
+    d := {gui:g, open:false, edits:[[], [], []], save:[], notice:[], results:["", "", ""]
+        , key:"", coordPreset:5, pick:0}
+    g.BackColor := "F6F7F9", UI.afkGui := g, UI.afk := d
+    g.SetFont("s11 bold", "Segoe UI")
+    g.AddText("x18 y11 w330 h23", "Настройки по задаче")
+    g.SetFont("s9 norm", "Segoe UI")
+    g.AddText("x354 y14 w220 h20 Right", "Сохранение по вкладкам")
+    tab := d.tabs := UI.afkTabs := g.AddTab3("x18 y43 w556 h453", ["Матчи и лимиты", "Окно и ЦП", "Координаты"])
+    tab.OnEvent("Change", OnAfkTabChange)
+
+    tab.UseTab(1)
+    for i, spec in AfkNumbers() {
+        if (i <= 4) {
+            y := 80 + (i - 1) * 30
+            g.AddText("x34 y" (y + 3) " w335 h23", spec[3])
+            options := "x371 y" y " w184 h24 Center Limit8"
+        } else {
+            x := i = 5 ? 34 : 292, end := i = 5 ? 214 : 501
+            g.AddText("x" x " y266 w" (end - x - 6) " h22", spec[3])
+            options := "x" end " y262 w54 h24 Center Limit8"
+        }
+        UI.%spec[2]% := AfkTrack(1, g.AddEdit(options))
+    }
+    for page in [1, 2] {
+        tab.UseTab(page)
+        for i, spec in AfkChoices(page) {
+            y := (page = 1 ? 200 : 81) + (i - 1) * (page = 1 ? 30 : 37)
+            labels := []
+            for item in spec[5]
+                labels.Push(item[2])
+            g.AddText("x34 y" (y + 4) " w231 h22", spec[4])
+            UI.%spec[2]% := AfkTrack(page, g.AddDropDownList("x269 y" y " w286 Choose1", labels))
+        }
+        for i, spec in AfkChecks(page) {
+            x := page = 1 && Mod(i - 1, 2) ? 292 : 34
+            y := page = 1 ? 298 + ((i - 1) // 2) * 31 : 160 + (i - 1) * 30 + (i >= 5 ? 32 : 0)
+            UI.%spec[2]% := AfkTrack(page, g.AddCheckBox("x" x " y" y " w" (page = 1 ? 250 : 521) " h24", spec[4]), "Click")
+        }
+        if (page = 1)
+            g.AddText("x34 y392 w521 h39", "0 в поле ожидания ошибки очереди отключает восстановление; если включено — минимум 90 с.`nВ DryRun автостоп не закрывает игру и не усыпляет ПК.")
+        else {
+            g.SetFont("s9 bold", "Segoe UI")
+            g.AddText("x34 y286 w521 h21", "Локальные сигналы")
+            g.SetFont("s9 norm", "Segoe UI")
+        }
+    }
 
     tab.UseTab(3)
     g.AddText("x34 y84 w184 h21", "Базовое разрешение:")
-    UI.ddResPreset := g.AddDropDownList("x222 y80 w216 Choose1"
-        , ["1920×1080 (Full HD)", "2560×1440 (2K QHD)", "3840×2160 (4K UHD)", "Авто (окно игры)", "Текущая база из профиля"])
-    bDefCoord := g.AddButton("x449 y79 w106 h27", "По умолчанию")
-    bDefCoord.OnEvent("Click", (*) => OnResetCoords())
-    UI.ddResPreset.OnEvent("Change", (*) => OnResPresetChange())
+    UI.ddResPreset := AfkTrack(3, g.AddDropDownList("x222 y80 w216 Choose1"
+        , ["1920×1080 (Full HD)", "2560×1440 (2K QHD)", "3840×2160 (4K UHD)", "Размер окна игры", "База из профиля"]), "")
+    UI.ddResPreset.OnEvent("Change", OnResPresetChange)
+    bDefCoord := AfkTrack(3, g.AddButton("x449 y79 w106 h27", "По умолчанию"), "")
+    bDefCoord.OnEvent("Click", OnResetCoords)
+    d.coordSize := g.AddText("x34 y115 w521 h23", "")
     for i, spec in [["Играть", "edPlayX", "edPlayY", "play"]
         , ["Параметры", "edOptX", "edOptY", "opt"], ["В лобби", "edLeaveX", "edLeaveY", "leave"]] {
-        y := 129 + (i - 1) * 39
+        y := 153 + (i - 1) * 39
         g.AddText("x34 y" (y + 4) " w184 h20", spec[1] " (X / Y)")
-        UI.%spec[2]% := g.AddEdit("x222 y" y " w104 h26 Center Limit8")
-        UI.%spec[3]% := g.AddEdit("x334 y" y " w104 h26 Center Limit8")
-        g.AddButton("x449 y" y " w106 h27", "Курсор 3 с").OnEvent("Click", StartCoordPick.Bind(spec[4]))
+        UI.%spec[2]% := AfkTrack(3, g.AddEdit("x222 y" y " w104 h26 Center Limit8"))
+        UI.%spec[3]% := AfkTrack(3, g.AddEdit("x334 y" y " w104 h26 Center Limit8"))
+        btn := AfkTrack(3, g.AddButton("x449 y" y " w106 h27", "Курсор 3 с"), "")
+        btn.OnEvent("Click", StartCoordPick.Bind(spec[4]))
     }
-    g.AddText("x34 y270 w521 h48", "Кнопки масштабируются под окно игры. Для «Курсор 3 с» наведите мышь на нужную кнопку в Fortnite.")
-    tab.UseTab()
+    g.AddText("x34 y280 w521 h45", "X / Y от левого верхнего угла выбранной области. «Курсор 3 с» считывает положение мыши, не нажимая кнопок.")
+    d.cancelPick := g.AddButton("x34 y335 w188 h31 Hidden", "Отменить выбор точки")
+    d.cancelPick.OnEvent("Click", (*) => CancelCoordPick())
 
-    bSave := g.AddButton("x18 y458 w306 h33", "Сохранить настройки")
-    bResetStats := g.AddButton("x334 y458 w240 h33", "Сброс статистики…")
-    UI.afkResult := g.AddText("x18 y497 w556 h34", PanelCanEditSetup()
-        ? "Изменения применяются только при сохранении." : "Остановите сеанс перед сохранением.")
-    bSave.OnEvent("Click", OnSaveAfkSettings)
-    bResetStats.OnEvent("Click", (*) => OnResetStats())
-    g.OnEvent("Close", (*) => HideAfkSettings())
-    g.OnEvent("Escape", (*) => HideAfkSettings())
+    for page, label in ["Сохранить лимиты", "Сохранить параметры окна", "Сохранить координаты"] {
+        tab.UseTab(page)
+        save := g.AddButton("x34 y444 w211 h33", label)
+        save.OnEvent("Click", OnSaveAfkSettings.Bind(page))
+        d.save.Push(save)
+        d.notice.Push(g.AddText("x258 y437 w297 h48", ""))
+    }
+    tab.UseTab()
+    g.OnEvent("Close", HideAfkSettings)
+    g.OnEvent("Escape", HideAfkSettings)
     ApplyWindowChrome(g.Hwnd, true, false)
-    SyncAfkFields()
-    tab.Value := page
-    g.Show("w592 h539")
 }
 
 HideAfkSettings(*) {
     global UI
+    if !UI.afk
+        return
+    UI.afk.open := false
     CancelCoordPick(false)
     UI.afkCoordDraft := 0
-    if UI.afkGui
-        UI.afkGui.Hide()
+    UI.afkGui.Hide()
 }
 
-; Интерактивный захват точки курсором за 3 с (с учётом смещения окна и 2-го монитора).
+OnAfkTabChange(*) {
+    global UI
+    if (UI.afk.open && UI.afkTabs.Value != 3 && UI.afk.pick)
+        CancelCoordPick(false)
+    RefreshAfkSettings(true)
+}
+
+AfkActivePage(page) {
+    global UI
+    return UI.afk && UI.afk.open && UI.afkTabs.Value = page
+}
+
+AfkChanged(page, *) {
+    if AfkActivePage(page)
+        AfkResult(page, "")
+}
+
+AfkResult(page, text) {
+    global UI
+    UI.afk.results[page] := text
+    RefreshAfkSettings(true)
+}
+
+RefreshAfkSettings(force := false) {
+    global UI, ST
+    d := UI.afk
+    if (!d || !d.open)
+        return
+    page := d.tabs.Value
+    canEdit := CanEditInputSetup()
+    key := page "|" canEdit "|" ST.pickActive
+    if (!force && d.key = key)
+        return
+    d.key := key
+    for control in d.edits[page]
+        control.Enabled := canEdit
+    d.save[page].Enabled := canEdit
+    d.cancelPick.Visible := page = 3 && !!d.pick
+    notice := !canEdit && !d.pick ? "Остановите сеанс или завершите текущее действие, чтобы сохранить."
+        : (d.results[page] != "" ? d.results[page] : "Сохраняет только эту вкладку.")
+    d.notice[page].Value := notice
+}
+
+; Выбор точки ограничен открытой вкладкой, с отдельным отсчётом для каждой попытки.
 CoordKindRu(kind) {
-    return (kind = "opt") ? "Меню Esc: Параметры"
-        : ((kind = "leave") ? "Меню Esc: В лобби" : "Кнопка «Играть»")
+    return (kind = "opt") ? "Параметры" : ((kind = "leave") ? "В лобби" : "Играть")
 }
 
 StartCoordPick(kind, *) {
     global ST, UI
-    if !PanelCanEditSetup() {
-        UI.afkResult.Value := "Остановите сеанс перед изменением координат."
+    if (!AfkActivePage(3) || !CanEditInputSetup())
+        return
+    if !ReadAfkCoordDraft(&bad) {
+        AfkCoordInputError(bad)
         return
     }
-    ST.pickActive := true
-    ST.pickKind := kind
-    ST.pickLeft := 3
-    SetTimer(CoordPickTick, 1000)
-    CoordPickTick()
+    previous := Critical("On")
+    try {
+        if (!AfkActivePage(3) || !CanEditInputSetup())
+            return
+        d := UI.afk, pick := {kind:kind, deadline:A_TickCount + 3000, left:0, timer:0}
+        pick.timer := CoordPickTick.Bind(pick)
+        d.pick := pick, ST.pickActive := true
+        SetTimer(pick.timer, 150)
+    } finally Critical(previous)
+    CoordPickTick(pick)
 }
 
-CancelCoordPick(notify := true) {
-    global ST
-    if !ST.pickActive
-        return
-    SetTimer(CoordPickTick, 0)
-    ST.pickActive := false
-    ST.pickKind := ""
-    ST.pickLeft := 0
+CancelCoordPick(notify := true, expected := 0) {
+    global ST, UI
+    previous := Critical("On")
+    try {
+        if (!ST.pickActive || (expected && UI.afk.pick != expected))
+            return
+        ST.pickActive := false
+        if (UI.afk && UI.afk.pick) {
+            pick := UI.afk.pick, UI.afk.pick := 0
+            SetTimer(pick.timer, 0)
+            pick.timer := 0
+            AfkResult(3, notify ? "Выбор точки отменён. Черновик не изменён." : "")
+        }
+    } finally Critical(previous)
     if notify
-        Flash("Захват координат отменён", 1800)
+        Flash("Выбор точки отменён", 1300)
 }
 
 CalcNormFromCursor(mx, my, area) {
@@ -13618,80 +13737,77 @@ CalcNormFromCursor(mx, my, area) {
         return 0
     nx := Clamp(Round((mx - area.x) / area.w, 5), 0.005, 0.995)
     ny := Clamp(Round((my - area.y) / area.h, 5), 0.005, 0.995)
-    return {nx: nx, ny: ny, rx: Round(mx - area.x), ry: Round(my - area.y)}
+    return {nx:nx, ny:ny, rx:Round(mx - area.x), ry:Round(my - area.y)}
 }
 
-CoordPickTick() {
+CoordPickAllowed() {
+    global ST
+    return AfkActivePage(3) && PanelCanEditSetup() && !ST.macroRec && !ST.macroRecordAt
+}
+
+CoordPickTick(pick) {
     global ST, UI
-    if (!ST.pickActive || !UI.afkCoordDraft || !PanelCanEditSetup()) {
-        SetTimer(CoordPickTick, 0)
-        CancelCoordPick(false)
+    if (!ST.pickActive || UI.afk.pick != pick)
+        return
+    if !CoordPickAllowed() {
+        CancelCoordPick(false, pick)
         return
     }
-    label := CoordKindRu(ST.pickKind)
-    if (ST.pickLeft > 0) {
-        msg := "Наведите мышь на «" label "» (" ST.pickLeft " с)..."
-        Flash(msg, 1100)
+    label := CoordKindRu(pick.kind), left := Ceil((pick.deadline - A_TickCount) / 1000)
+    if (left > 0) {
+        previous := Critical("On")
         try {
-            if UI.afkGui
-                UI.afkResult.Value := msg
-        }
-        ST.pickLeft -= 1
+            if (UI.afk.pick = pick && CoordPickAllowed() && pick.left != left) {
+                pick.left := left
+                msg := "Наведите курсор на «" label "»: " left " с."
+                AfkResult(3, msg)
+                Flash(msg, 1100)
+            }
+        } finally Critical(previous)
         return
     }
-    kind := ST.pickKind
-    SetTimer(CoordPickTick, 0)
-    ST.pickActive := false, ST.pickKind := "", ST.pickLeft := 0
     CoordMode("Mouse", "Screen")
-    mx := 0, my := 0
     MouseGetPos(&mx, &my)
     window := PanelWindowSnapshot(FindGameWindowCandidate()), area := PanelClientPreview(window)
-    if (window.hwnd && !area) {
-        warn := "Разверните окно Fortnite и повторите захват точки."
-        UI.afkResult.Value := warn
-        Flash(warn, 3200)
-        return
-    }
-    srcNote := "окно игры"
-    if !area {
-        ; Если игра закрыта — пересчитываем относительно монитора, где стоит курсор
-        area := {x: 0, y: 0, w: Max(640, A_ScreenWidth), h: Max(480, A_ScreenHeight)}
+    source := "окно игры", warn := ""
+    if (window.hwnd && !area)
+        warn := "Разверните окно Fortnite и повторите выбор точки."
+    else if !area {
+        ; Без окна берём монитор под курсором (в том числе с отрицательным смещением).
+        area := {x:0, y:0, w:A_ScreenWidth, h:A_ScreenHeight}
         try {
-            mc := MonitorGetCount()
-            loop mc {
-                ml := 0, mt := 0, mr := 0, mb := 0
+            loop MonitorGetCount() {
                 MonitorGet(A_Index, &ml, &mt, &mr, &mb)
                 if (mx >= ml && mx < mr && my >= mt && my < mb) {
-                    area := {x: ml, y: mt, w: mr - ml, h: mb - mt}
+                    area := {x:ml, y:mt, w:mr - ml, h:mb - mt}
                     break
                 }
             }
         }
-        srcNote := "экран " area.w "×" area.h
+        source := "экран " area.w " × " area.h
     }
-    res := CalcNormFromCursor(mx, my, area)
-    if !res {
-        warn := "Курсор вне окна игры (" mx "," my ") — наведите внутрь Fortnite."
-        try {
-            if UI.afkGui
-                UI.afkResult.Value := warn
-        }
-        Flash(warn, 3400)
-        return
-    }
-    if (!UI.afkCoordDraft || !PanelCanEditSetup())
-        return
-    draft := ReadAfkCoordDraft(), fieldX := kind "NormX", fieldY := kind "NormY"
-    draft.%fieldX% := res.nx, draft.%fieldY% := res.ny
-    ShowAfkCoordDraft(draft)
-    PlayAlertBeep(1046, 90)
-    done := "Черновик «" label "»: (" res.rx "," res.ry ") [" srcNote "] — нажмите «Сохранить настройки»."
-    Log("[+] " done)
+    point := CalcNormFromCursor(mx, my, area)
+    previous := Critical("On")
     try {
-        if UI.afkGui
-            UI.afkResult.Value := done
-    }
-    Flash(done, 3200)
+        if (!ST.pickActive || UI.afk.pick != pick || !CoordPickAllowed())
+            return
+        CancelCoordPick(false, pick)
+        if !point {
+            AfkResult(3, warn != "" ? warn : "Курсор вне области. Повторите выбор точки.")
+            return
+        }
+        draft := ReadAfkCoordDraft(&bad)
+        if !draft {
+            AfkCoordInputError(bad)
+            return
+        }
+        fieldX := pick.kind "NormX", fieldY := pick.kind "NormY"
+        draft.%fieldX% := point.nx, draft.%fieldY% := point.ny
+        ShowAfkCoordDraft(draft)
+        msg := "Точка «" label "» выбрана (" source "). Сохраните координаты для применения."
+        AfkResult(3, msg)
+    } finally Critical(previous)
+    Flash(msg, 2400)
 }
 
 ; Дополнительные инструменты: одна задача за раз, с отдельным сохранением.
@@ -14053,20 +14169,17 @@ OnSaveExtraSettings(*) {
 
 GetSelectedRefSize() {
     global CFG, UI
-    idx := 1
-    try idx := UI.ddResPreset.Value
-    if (idx = 2)
-        return {w: 2560, h: 1440}
-    if (idx = 3)
-        return {w: 3840, h: 2160}
+    idx := UI.ddResPreset.Value
+    if (idx >= 1 && idx <= 3) {
+        size := [[1920,1080], [2560,1440], [3840,2160]][idx]
+        return {w:size[1], h:size[2], fallback:false}
+    }
     if (idx = 4) {
         area := PanelClientPreview()
-        if area
-            return {w: area.w, h: area.h}
+        if (area && area.w >= 640 && area.w <= 7680 && area.h >= 480 && area.h <= 4320)
+            return {w:area.w, h:area.h, fallback:false}
     }
-    if (idx = 4 || idx = 5)
-        return {w: CFG.coordRefW, h: CFG.coordRefH}
-    return {w: 1920, h: 1080}
+    return {w:CFG.coordRefW, h:CFG.coordRefH, fallback:idx = 4}
 }
 
 AfkCoordFields() {
@@ -14081,83 +14194,111 @@ ShowAfkCoordDraft(draft) {
     UI.afkCoordDraft := draft
     for spec in AfkCoordFields()
         UI.%spec[2]%.Value := Round(draft.%spec[1]% * draft.%spec[3]%)
+    UI.afk.coordSize.Value := "База черновика: " draft.w " × " draft.h
 }
 
-ReadAfkCoordDraft() {
+ReadAfkCoordDraft(&bad := 0) {
     global UI
-    draft := UI.afkCoordDraft.Clone()
+    draft := UI.afkCoordDraft.Clone(), bad := 0
     for spec in AfkCoordFields() {
         edge := draft.%spec[3]%, current := Round(draft.%spec[1]% * edge)
-        px := ParseNumSafe(UI.%spec[2]%.Value, current, 0, edge, true)
-        ; Нет правки поля — сохраняем дробную точность точки до округления для показа.
+        px := ParseNumSafe(UI.%spec[2]%.Value, -1, 0, edge, true)
+        if (px < 0) {
+            bad := UI.%spec[2]%
+            return 0
+        }
+        ; Не превращаем показанное округление в новое назначение. Границы совпадают с загрузкой INI.
         if (px != current)
-            draft.%spec[1]% := Round(Clamp(px, 1, edge - 1) / edge, 5)
+            draft.%spec[1]% := Clamp(Round(px / edge, 5), 0.005, 0.995)
     }
     return draft
 }
 
+AfkCoordInputError(bad) {
+    AfkResult(3, "Введите число в поле X или Y. Координаты не изменены.")
+    bad.Focus()
+}
+
 OnResPresetChange(*) {
     global UI
-    if !PanelCanEditSetup() {
-        UI.afkResult.Value := "Остановите сеанс перед изменением координат."
+    d := UI.afk
+    if (!AfkActivePage(3) || !CanEditInputSetup()) {
+        UI.ddResPreset.Value := d.coordPreset
         return
     }
-    CancelCoordPick(false)
-    draft := ReadAfkCoordDraft(), ref := GetSelectedRefSize()
-    draft.w := ref.w, draft.h := ref.h
-    ShowAfkCoordDraft(draft)
-    UI.afkResult.Value := "Черновик для " ref.w " × " ref.h ". Точки не изменятся до сохранения."
+    draft := ReadAfkCoordDraft(&bad)
+    if !draft {
+        UI.ddResPreset.Value := d.coordPreset
+        AfkCoordInputError(bad)
+        return
+    }
+    selected := UI.ddResPreset.Value, ref := GetSelectedRefSize()
+    previous := Critical("On")
+    try {
+        if (!AfkActivePage(3) || !CanEditInputSetup() || UI.ddResPreset.Value != selected)
+            return
+        draft.w := ref.w, draft.h := ref.h
+        d.coordPreset := selected
+        ShowAfkCoordDraft(draft)
+        AfkResult(3, ref.fallback ? "Размер окна недоступен для редактора. Используется база профиля."
+            : "Точки пересчитаны в черновике. Сохраните координаты для применения.")
+    } finally Critical(previous)
 }
 
 OnResetCoords(*) {
     global UI
-    if !PanelCanEditSetup() {
-        UI.afkResult.Value := "Остановите сеанс перед изменением координат."
+    if (!AfkActivePage(3) || !CanEditInputSetup())
         return
-    }
-    CancelCoordPick(false)
     draft := UI.afkCoordDraft.Clone()
     draft.playNormX := 0.1365, draft.playNormY := 0.8444
     draft.optNormX := 0.8738, draft.optNormY := 0.0674
     draft.leaveNormX := 0.8105, draft.leaveNormY := 0.1604
     ShowAfkCoordDraft(draft)
-    UI.afkResult.Value := "Стандартные точки в черновике. Нажмите «Сохранить настройки» для применения."
+    AfkResult(3, "Стандартные точки в черновике. Сохраните координаты для применения.")
 }
 
-SyncAfkFields() {
+SetAfkChoice(spec, value) {
+    global UI
+    for i, option in spec[5] {
+        if (option[1] = value) {
+            UI.%spec[2]%.Value := i
+            return
+        }
+    }
+    UI.%spec[2]%.Value := 1
+}
+
+SyncAfkFields(page := 0) {
     global CFG, UI
-    if !UI.afkGui
+    d := UI.afk
+    if (!d || !d.open)
         return
-    try {
-        UI.edMatchMin.Value := Format("{:g}", CFG.matchMaxMin)
-        UI.edLobbySec.Value := CFG.lobbyDelaySec
-        UI.edStopMin.Value := Format("{:g}", CFG.stopAfterMin)
-        UI.edMaxRounds.Value := CFG.maxRounds
-        UI.edSquadGrace.Value := CFG.squadGraceSec
-        UI.edMmRec.Value := CFG.mmRecoverSec
-        UI.ddEndAct.Value := (CFG.endAction = "lobby_only") ? 2 : 1
-        UI.ddStopAct.Value := (CFG.stopAction = "close_game") ? 2 : ((CFG.stopAction = "sleep_pc") ? 3 : 1)
-        UI.ddSleepAct.Value := (CFG.sleepAction = "stop") ? 2 : ((CFG.sleepAction = "wait") ? 3 : 1)
-        UI.ddPerf.Value := (CFG.perfProfile = "balanced") ? 2 : ((CFG.perfProfile = "low_cpu") ? 3 : 1)
-        UI.cbQueueAfk.Value := CFG.queueAntiAfk ? 1 : 0
-        UI.cbTeam.Value := CFG.teamSafe ? 1 : 0
-        UI.cbSquad.Value := CFG.squadAutoLeave ? 1 : 0
-        UI.cbFinishMatch.Value := CFG.finishMatch ? 1 : 0
-        UI.cbWaitSquad.Value := CFG.waitSquadOnDeath ? 1 : 0
-        UI.cbAlert.Value := CFG.audioAlert ? 1 : 0
-        UI.cbStopTok.Value := CFG.stopOnToken ? 1 : 0
-        UI.cbTreasure.Value := CFG.treasureHour ? 1 : 0
-        UI.cbCloud.Value := CFG.cloudGaming ? 1 : 0
-        UI.cbMiniStart.Value := CFG.miniHudStart ? 1 : 0
-        UI.cbAwake.Value := CFG.keepAwake ? 1 : 0
-        UI.cbHideCap.Value := CFG.hideFromCapture ? 1 : 0
-        UI.ddResPreset.Value := (CFG.coordRefW = 1920 && CFG.coordRefH = 1080) ? 1
+    if (!page || page = 1) {
+        for spec in AfkNumbers()
+            UI.%spec[2]%.Value := Format("{:g}", CFG.%spec[1]%)
+    }
+    for tab in [1, 2] {
+        if (page && page != tab)
+            continue
+        for spec in AfkChoices(tab)
+            SetAfkChoice(spec, CFG.%spec[1]%)
+        for spec in AfkChecks(tab)
+            UI.%spec[2]%.Value := CFG.%spec[1]% ? 1 : 0
+    }
+    if (!page || page = 3) {
+        d.coordPreset := (CFG.coordRefW = 1920 && CFG.coordRefH = 1080) ? 1
             : ((CFG.coordRefW = 2560 && CFG.coordRefH = 1440) ? 2 : ((CFG.coordRefW = 3840 && CFG.coordRefH = 2160) ? 3 : 5))
+        UI.ddResPreset.Value := d.coordPreset
         draft := {w:CFG.coordRefW, h:CFG.coordRefH}
         for spec in AfkCoordFields()
             draft.%spec[1]% := CFG.%spec[1]%
         ShowAfkCoordDraft(draft)
     }
+    if page
+        d.results[page] := ""
+    else
+        d.results := ["", "", ""]
+    RefreshAfkSettings(true)
 }
 
 ParseNumSafe(str, def, lo, hi, asInt := true) {
@@ -14171,101 +14312,128 @@ ParseNumSafe(str, def, lo, hi, asInt := true) {
     return asInt ? Round(v) : Round(v, 2)
 }
 
-OnSaveAfkSettings(*) {
+ReadAfkPreferences(page) {
+    global UI
+    sections := Map("afk", Map(), "mode", Map())
+    if (page = 1) {
+        for spec in AfkNumbers() {
+            ctrl := UI.%spec[2]%, value := ParseNumSafe(ctrl.Value, -1, spec[4], spec[5], spec[6])
+            if (value < 0) {
+                AfkResult(1, "Введите число: «" spec[3] "».")
+                ctrl.Focus()
+                return 0
+            }
+            if (spec[1] = "mmRecoverSec" && value > 0)
+                value := Max(90, value)
+            sections["afk"][spec[1]] := value
+        }
+    }
+    for spec in AfkChoices(page)
+        sections[spec[3]][spec[1]] := spec[5][Max(1, UI.%spec[2]%.Value)][1]
+    for spec in AfkChecks(page)
+        sections[spec[3]][spec[1]] := !!UI.%spec[2]%.Value
+    return sections
+}
+
+ApplyAfkPreferences(page, sections) {
     global CFG, ST, UI, HUD
-    if !PanelCanEditSetup() {
-        UI.afkResult.Value := "Остановите сеанс перед сохранением."
-        return
+    squadChanged := page = 1 && CFG.squadAutoLeave != sections["mode"]["squadAutoLeave"]
+    affinityChanged := page = 2 && CFG.hideFromCapture != sections["afk"]["hideFromCapture"]
+    for section, values in sections {
+        for key, value in values
+            CFG.%key% := value
     }
-    CancelCoordPick(false)
-    limits := []
-    for spec in [[UI.edMatchMin, 180, false], [UI.edLobbySec, 600, true], [UI.edStopMin, 1440, false], [UI.edMaxRounds, 500, true]] {
-        value := ParseNumSafe(spec[1].Value, -1, 0, spec[2], spec[3])
-        if (value < 0) {
-            UI.afkTabs.Value := 1
-            spec[1].Focus()
-            UI.afkResult.Value := "В каждом поле лимита нужно число. 0 отключает лимит или задержку."
-            return
+    if (page = 1) {
+        if squadChanged {
+            ST.squadEmptyCount := 0
+            ST.squadStatus := CFG.squadAutoLeave ? "активен" : "выкл"
         }
-        limits.Push(value)
+        if !CFG.finishMatch
+            ST.finishMatchArmed := false, ST.finishMatchReason := ""
+        if !CFG.stopOnToken
+            ST.tokenStopArmed := false
+    } else if (page = 2) {
+        ApplyPerfProfile()
+        if affinityChanged {
+            aff := CFG.hideFromCapture ? 0x00000011 : 0
+            for window in [UI.gui, UI.afkGui, UI.extGui, UI.keyGui, UI.detailGui, HUD.gui] {
+                if window
+                    try DllCall("user32\SetWindowDisplayAffinity", "Ptr", window.Hwnd, "UInt", aff, "Int")
+            }
+        }
     }
-    draft := ReadAfkCoordDraft()
-    if !PanelCanEditSetup() {
-        UI.afkResult.Value := "Остановите сеанс перед сохранением."
-        return
+}
+
+OnSaveAfkSettings(page, *) {
+    if !AfkActivePage(page)
+        return false
+    if !CanEditInputSetup() {
+        RefreshAfkSettings(true)
+        return false
     }
-    CFG.matchMaxMin := limits[1], CFG.lobbyDelaySec := limits[2], CFG.stopAfterMin := limits[3], CFG.maxRounds := limits[4]
-    CFG.squadGraceSec := ParseNumSafe(UI.edSquadGrace.Value, 45, 10, 300, true)
-    mmRaw := ParseNumSafe(UI.edMmRec.Value, 0, 0, 900, true)
-    CFG.mmRecoverSec := (mmRaw > 0 && mmRaw < 90) ? 90 : mmRaw
-    CFG.endAction := (UI.ddEndAct.Value = 2) ? "lobby_only" : "play_again"
-    sa := UI.ddStopAct.Value
-    CFG.stopAction := (sa = 2) ? "close_game" : ((sa = 3) ? "sleep_pc" : "none")
-    sl := UI.ddSleepAct.Value
-    CFG.sleepAction := (sl = 2) ? "stop" : ((sl = 3) ? "wait" : "wake")
-    pf := UI.ddPerf.Value
-    ApplyPerfProfile((pf = 2) ? "balanced" : ((pf = 3) ? "low_cpu" : "fast"))
-    CFG.queueAntiAfk := !!UI.cbQueueAfk.Value
-    CFG.teamSafe := !!UI.cbTeam.Value
-    if (CFG.squadAutoLeave != !!UI.cbSquad.Value) {
-        CFG.squadAutoLeave := !!UI.cbSquad.Value
-        ST.squadEmptyCount := 0
-        ST.squadStatus := CFG.squadAutoLeave ? "активен" : "выкл"
+    if (page = 3) {
+        draft := ReadAfkCoordDraft(&bad)
+        if !draft {
+            AfkCoordInputError(bad)
+            return false
+        }
+        values := Map("coordRefW", draft.w, "coordRefH", draft.h)
+        for spec in AfkCoordFields()
+            values[spec[1]] := draft.%spec[1]%
+        sections := Map("coords", values)
+    } else {
+        sections := ReadAfkPreferences(page)
+        if !sections
+            return false
     }
-    CFG.finishMatch := UI.cbFinishMatch.Value ? true : false
-    if !CFG.finishMatch
-        ST.finishMatchArmed := false, ST.finishMatchReason := ""
-    CFG.waitSquadOnDeath := UI.cbWaitSquad.Value ? true : false
-    CFG.audioAlert := UI.cbAlert.Value ? true : false
-    CFG.stopOnToken := UI.cbStopTok.Value ? true : false
-    if !CFG.stopOnToken
-        ST.tokenStopArmed := false
-    CFG.treasureHour := UI.cbTreasure.Value ? true : false
-    CFG.cloudGaming := UI.cbCloud.Value ? true : false
-    CFG.miniHudStart := UI.cbMiniStart.Value ? true : false
-    CFG.keepAwake := UI.cbAwake.Value ? true : false
-    CFG.hideFromCapture := UI.cbHideCap.Value ? true : false
-    ; Применяем флаг скрытия окна от захвата сразу ко всем окнам FORMA
+    previous := Critical("On")
     try {
-        aff := CFG.hideFromCapture ? 0x00000011 : 0
-        for w in [UI.gui, UI.afkGui, UI.extGui, UI.keyGui, UI.detailGui, HUD.gui] {
-            if w
-                DllCall("user32\SetWindowDisplayAffinity", "Ptr", w.Hwnd, "UInt", aff, "Int")
-        }
-    }
-    CFG.coordRefW := draft.w, CFG.coordRefH := draft.h
-    for spec in AfkCoordFields()
-        CFG.%spec[1]% := draft.%spec[1]%
-    ShowAfkCoordDraft(draft)
-    ok := SaveSettings()
-    UpdateTrayChecks()
+        if (!AfkActivePage(page) || !CanEditInputSetup())
+            return false
+        ApplyAfkPreferences(page, sections)
+        saved := PanelSavePreferences(sections)
+        if (page = 3)
+            ShowAfkCoordDraft(draft)
+        else
+            SyncAfkFields(page)
+    } finally Critical(previous)
+    if (page != 3)
+        UpdateTrayChecks()
+    msg := ["Лимиты и параметры матчей сохранены.", "Параметры окна и ЦП сохранены.", "Координаты сохранены."][page]
+    AfkResult(page, saved ? msg : "Применено, но не полностью сохранено. Проверьте доступ к forma.ini.")
+    if saved
+        Log("[i] " msg)
     UpdateUiStatus()
-    msg := ok ? "Настройки сохранены (ЦП: " PerfRu(CFG.perfProfile)
-        . ", матч: " (CFG.matchMaxMin > 0 ? CFG.matchMaxMin " мин" : "до конца") ")."
-        : "Не удалось записать forma.ini — см. журнал."
-    try UI.afkResult.Value := msg
-    Log("[i] " msg)
-    Flash(msg, 3000)
+    return saved
 }
 
 OnResetStats(*) {
-    global CFG, ST, UI
-    ans := MsgBox("Обнулить всю статистику (текущую сессию и накопительную за всё время)?", "FORMA — сброс статистики", "YesNo Icon?")
-    if (ans != "Yes")
-        return
-    ST.rounds := 0, ST.tokensFound := 0, ST.squadLeaves := 0, ST.sleepWakes := 0
-    ST.rebootCount := 0, ST.surveySkips := 0, ST.mmRecoveries := 0
-    ST.xpNudges := 0, ST.xpActions := 0, ST.xpManualResets := 0, ST.coinAlerts := 0
-    ST.promptN := 0, ST.chests := 0, ST.loots := 0, ST.bursts := 0, ST.clickAgain := 0, ST.clickQueue := 0
-    ST.sessionActiveSec := 0
-    if (ST.running && !ST.paused)
-        ST.activeRunTick := A_TickCount
-    CFG.totalRounds := 0, CFG.totalRuntimeSec := 0, CFG.totalTokens := 0, CFG.totalChests := 0
-    PersistStats(true)
-    UpdateStatus()
-    try UI.afkResult.Value := "Статистика обнулена."
-    Log("[i] Вся статистика обнулена пользователем.")
-    Flash("Статистика обнулена", 2200)
+    global CFG, ST
+    if !CanEditInputSetup()
+        return false
+    text := "Обнулить время, раунды, находки и другие счётчики за сеанс и за всё время?"
+        . "`n`nРежим, лимиты и файлы истории останутся."
+    if (MsgBox(text, "FORMA — сброс статистики", "YesNo Icon! Default2") != "Yes")
+        return false
+    previous := Critical("On")
+    try {
+        if !CanEditInputSetup()
+            return false
+        ST.rounds := 0, ST.tokensFound := 0, ST.squadLeaves := 0, ST.sleepWakes := 0
+        ST.rebootCount := 0, ST.surveySkips := 0, ST.mmRecoveries := 0
+        ST.xpNudges := 0, ST.xpActions := 0, ST.xpManualResets := 0, ST.coinAlerts := 0
+        ST.promptN := 0, ST.chests := 0, ST.loots := 0, ST.bursts := 0, ST.clickAgain := 0, ST.clickQueue := 0
+        ST.sessionActiveSec := 0, ST.activeRunTick := 0
+        values := Map("totalRounds", 0, "totalRuntimeSec", 0, "totalTokens", 0, "totalChests", 0)
+        for key, value in values
+            CFG.%key% := value
+        saved := PanelSavePreference("stats", values)
+    } finally Critical(previous)
+    msg := saved ? "Статистика обнулена. Файлы истории сохранены." : "Статистика обнулена, но не записана полностью. См. журнал."
+    Log("[i] " msg)
+    Flash(msg, 2600)
+    UpdateUiStatus()
+    return saved
 }
 
 ShowKeySettings(*) {
@@ -14284,7 +14452,8 @@ ShowKeySettings(*) {
 BuildKeySettings() {
     global UI
     g := Gui("-MaximizeBox", "FORMA — горячие клавиши")
-    d := {gui:g, open:false, drafts:Map(), unsaved:Map(), message:"", canEdit:-1, resetItem:"Сбросить настройки FORMA…"}
+    d := {gui:g, open:false, drafts:Map(), unsaved:Map(), message:"", canEdit:-1
+        , resetItem:"Сбросить настройки FORMA…", statsItem:"Обнулить статистику сеансов…"}
     UI.keyGui := g, UI.keyEditor := d
     g.BackColor := "F6F7F9"
     g.SetFont("s10", "Segoe UI")
@@ -14313,6 +14482,7 @@ BuildKeySettings() {
     d.services.Add("Открыть папку с журналом", OnOpenFolder)
     d.services.Add("Тест мыши", OnMouseCalPrepare)
     d.services.Add()
+    d.services.Add(d.statsItem, OnResetStats)
     d.services.Add(d.resetItem, OnResetSettings)
     g.OnEvent("Close", HideKeySettings)
     g.OnEvent("Escape", HideKeySettings)
@@ -14429,10 +14599,13 @@ OnKeyServiceMenu(*) {
     d := UI.keyEditor
     if (!d || !d.open)
         return
-    if CanEditInputSetup()
-        d.services.Enable(d.resetItem)
-    else
-        d.services.Disable(d.resetItem)
+    editable := CanEditInputSetup()
+    for item in [d.statsItem, d.resetItem] {
+        if editable
+            d.services.Enable(item)
+        else
+            d.services.Disable(item)
+    }
     WinGetPos(&x, &y, , &h, "ahk_id " d.service.Hwnd)
     CoordMode("Menu", "Screen")
     d.services.Show(x, y + h)
@@ -14582,15 +14755,20 @@ SetBotMode(mode) {
 }
 
 SetPerfPreset(prof) {
-    global CFG
+    global CFG, UI
     ApplyPerfProfile(prof)
-    SyncAfkFields()
+    prof := CFG.perfProfile
+    saved := PanelSavePreference("mode", Map("perfProfile", prof))
+    if (UI.afk && UI.afk.open) {
+        SetAfkChoice(AfkChoices(2)[1], prof)
+        AfkResult(2, saved ? "Профиль ЦП изменён из трея. Другие поля не применены."
+            : "Профиль ЦП действует, но не записан в forma.ini.")
+    }
     UpdateTrayChecks()
-    SaveSettings()
-    msg := "Профиль ЦП: " PerfRu(CFG.perfProfile)
+    msg := "Профиль ЦП: " PerfRu(prof) (saved ? "" : " · не записан в forma.ini")
     Log("[i] " msg)
     Flash(msg, 2200)
-    UpdateStatus()
+    UpdateUiStatus()
 }
 
 SetStopTimerPreset(mins, *) {
@@ -14604,9 +14782,12 @@ SetStopTimerPreset(mins, *) {
         Flash("Чтобы изменить автостоп, остановите сеанс", 2400)
         return
     }
-    if UI.afkGui
+    saved := PanelSavePreference("afk", Map("stopAfterMin", CFG.stopAfterMin))
+    if (UI.afk && UI.afk.open) {
         UI.edStopMin.Value := Format("{:g}", CFG.stopAfterMin)
-    PanelSavePreference("afk", Map("stopAfterMin", CFG.stopAfterMin))
+        AfkResult(1, saved ? "Автостоп изменён с основной панели или из трея. Другие поля не применены."
+            : "Автостоп действует, но не записан в forma.ini.")
+    }
     UpdateTrayChecks()
     Log("[i] " (CFG.stopAfterMin > 0 ? "Таймер автостопа: " CFG.stopAfterMin " мин" : "Автостоп выключен"))
     UpdateUiStatus()
