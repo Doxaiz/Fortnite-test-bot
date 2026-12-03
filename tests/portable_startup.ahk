@@ -141,6 +141,8 @@ SeedLegacyProfile(folder, ini, logPath) {
         , ["afk", "maxRounds", "13"], ["afk", "macroInQueue", "0"]
         , ["mode", "teamSafe", "1"], ["mode", "squadAutoLeave", "1"], ["mode", "bg", "1"], ["mode", "smartRestore", "1"]
         , ["coords", "coordRefW", "1600"], ["coords", "coordRefH", "900"], ["coords", "playNormX", "0.13753"]
+        , ["xp", "xpAction", "hold_lmb"], ["xp", "xpActionSec", "41"], ["xp", "coinRemindMin", "2.75"]
+        , ["webhook", "saveUrl", "0"], ["webhook", "onToken", "0"], ["webhook", "onStop", "0"], ["webhook", "onRound", "1"]
         , ["stats", "totalRounds", "43"], ["stats", "totalRuntimeSec", "90061"], ["stats", "totalTokens", "7"]
         , ["stats", "totalChests", "121"], ["legacy", "keep", "forma-upgrade-fixture"]]
     for setting in settings
@@ -181,6 +183,14 @@ CheckLoadedLegacyProfile(win, text, version, pid) {
     WaitForPortableText("ahk_id " dialog, "Базовое разрешение:", true)
     CheckPortableNumericFields(dialog, [Round(0.13753 * 1600)], "Старая точка «Играть»")
     HidePortableDialog(dialog)
+    ClickPortableButton(win, "‹  Дополнительно")
+    WaitForPortableText(win, "XP, маршрут и Discord…", true)
+    ClickPortableButton(win, "XP, маршрут и Discord…")
+    extra := WinWait("FORMA v" version " — XP, маршрут и Discord ahk_pid " pid, , 4)
+    PortableCheck(extra, "не открылись дополнительные инструменты")
+    WaitForPortableText("ahk_id " extra, "Маршрут загружен · шагов: 1", true)
+    WaitForPortableText("ahk_id " extra, "Сохранить повтор", true)
+    HidePortableDialog(extra)
     ClickPortableButton(win, "Находки")
     WaitForPortableText(win, "Всего: 7", true)
     WaitForPortableText(win, "Старая находка FORMA (тест)")

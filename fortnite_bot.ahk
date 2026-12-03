@@ -846,7 +846,7 @@ global ST := {
     webhookSent:       0,
     webhookStatus:     "не отправлялся",
     ; Запись и повтор собственного маршрута (macro.txt, безопасный набор клавиш)
-    macroCountdown:    0,       ; обратный отсчёт 3..1 перед стартом записи
+    macroRecordAt:     0,       ; срок отсчёта, 0 — записи по таймеру нет
     macroRec:          false,   ; идёт запись маршрута
     macroRecStart:     0,
     macroLastT:        0,
@@ -923,7 +923,7 @@ global SC := {
 ; ============================================================================
 global LogBuf := []
 global UI := {gui: 0, status: 0, logEdit: 0, visible: false, hkKeys: []
-    , edVision: 0, edBypass: 0, edHud: 0, keyGui: 0, afkGui: 0, extGui: 0
+    , edVision: 0, edBypass: 0, edHud: 0, keyGui: 0, afkGui: 0, extGui: 0, extra: 0
     , panel: 0, detailGui: 0, detailOpen: false, mainSize: "", afkCoordDraft: 0, trayModeMenu: 0, trayTimerMenu: 0, trayPerfMenu: 0, trayStartItem: ""}
 ; Сквозной мини-HUD поверх игры (F2): прозрачен для мыши, не крадёт фокус, скрыт от захвата
 global HUD := {gui: 0, bar: 0, l1: 0, l2: 0, l3: 0, on: false, lastKey: "", lastPosAt: 0}
@@ -1437,13 +1437,18 @@ SendWebhookAsync(content, tag := "событие", urgent := false) {
     if (!urgent && ST.webhookLastAt && now - ST.webhookLastAt < 2500)
         return false
     ST.webhookLastAt := now
-    body := '{"username":"' FormaTitle() '","content":"' JsonEscape(content) '"}'
-    SetTimer(WebhookWorker.Bind(url, body, tag), -25)
+    QueueWebhook(url, content, tag)
     return true
 }
 
-WebhookWorker(url, body, tag) {
-    global ST, UI
+QueueWebhook(url, content, tag, reply := 0) {
+    ; Оба вызывающих обработчика уже проверили адрес. Не читаем CFG в таймере.
+    body := '{"username":"' FormaTitle() '","content":"' JsonEscape(content) '"}'
+    SetTimer(WebhookWorker.Bind(url, body, tag, reply), -25)
+}
+
+WebhookWorker(url, body, tag, reply := 0) {
+    global ST
     ok := false, code := 0, errTxt := ""
     try {
         whr := ComObject("WinHttp.WinHttpRequest.5.1")
@@ -1459,22 +1464,22 @@ WebhookWorker(url, body, tag) {
             try whr.Abort()
             errTxt := "таймаут"
         }
-    } catch as e {
-        errTxt := SubStr(e.Message, 1, 60)
+    } catch {
+        ; COM может включить адрес с токеном в текст исключения.
+        errTxt := "не удалось соединиться"
+    }
+    detail := errTxt != "" ? errTxt : "HTTP " code
+    if reply {
+        reply.Call(ok, detail)
+        return
     }
     if ok {
         ST.webhookSent += 1
-        ST.webhookStatus := "ОК (" tag ", HTTP " code ")"
-        Log("[+] Webhook отправлен: " tag " (HTTP " code ")")
+        ST.webhookStatus := "ОК (" tag ", " detail ")"
+        Log("[+] Webhook отправлен: " tag " (" detail ")")
     } else {
-        why := (errTxt != "") ? errTxt : ("HTTP " code)
-        ST.webhookStatus := "ошибка (" why ")"
-        Log("[!] Webhook не доставлен (" tag "): " why)
-    }
-    try {
-        if UI.extGui
-            UI.extResult.Value := "Webhook: " ST.webhookStatus
-    } catch {
+        ST.webhookStatus := "ошибка (" detail ")"
+        Log("[!] Webhook не доставлен (" tag "): " detail)
     }
 }
 
@@ -9673,46 +9678,54 @@ MacroLoad() {
     return ST.macroEvents.Length
 }
 
-MacroStartRec(*) {
-    global ST, UI
-    if (ST.macroRec || ST.macroCountdown > 0) {
-        MacroStopRec()
-        return
-    }
-    if ST.running {
-        Flash("Остановите бота перед записью маршрута", 2600)
-        return
-    }
-    ST.macroCountdown := 3
-    SetTimer(MacroRecCountdownTick, 1000)
+MacroStartRec() {
+    global ST
+    previous := Critical("On")
+    try {
+        if !ExtraCanEditInput()
+            return false
+        ST.macroRecordAt := A_TickCount + 3000
+    } finally Critical(previous)
     MacroRecCountdownTick()
+    return true
 }
 
 MacroRecCountdownTick() {
-    global ST, UI
-    if (ST.macroCountdown > 0) {
-        Flash("Запись маршрута через " ST.macroCountdown " с — перейдите в Fortnite!", 1100)
-        try {
-            if UI.extGui
-                UI.extResult.Value := "Запись маршрута через " ST.macroCountdown " с..."
-        }
-        ST.macroCountdown -= 1
-        return
-    }
-    SetTimer(MacroRecCountdownTick, 0)
-    ST.macroEvents := []
-    ST.macroPrevKeys := Map()
-    ST.macroRecStart := A_TickCount
-    ST.macroLastT := A_TickCount
+    global ST
+    previous := Critical("On")
     try {
-        MouseGetPos(&mmx, &mmy)
-        ST.macroLastCurX := mmx, ST.macroLastCurY := mmy
+        if !ST.macroRecordAt {
+            SetTimer(MacroRecCountdownTick, 0)
+            return
+        }
+        if (!PanelCanEditSetup() || ST.pickActive) {
+            MacroStopRec()
+            return
+        }
+        ms := ST.macroRecordAt - A_TickCount, left := Ceil(ms / 1000)
+        if (ms > 0)
+            SetTimer(MacroRecCountdownTick, -Min(1000, ms))
+        else {
+            ST.macroRecordAt := 0, ST.macroRec := true
+            ST.macroEvents := [], ST.macroPrevKeys := Map()
+            ST.macroRecStart := A_TickCount, ST.macroLastT := A_TickCount
+            try {
+                MouseGetPos(&mmx, &mmy)
+                ST.macroLastCurX := mmx, ST.macroLastCurY := mmy
+            }
+        }
+    } finally Critical(previous)
+    if (left > 0)
+        Flash("Запись маршрута через " left " с — перейдите в Fortnite!", 1100)
+    else {
+        PlayAlertBeep(1046, 120)
+        if ST.macroRec {
+            Flash("Запись маршрута · Esc — завершить", 2600)
+            Log("[>] Запись маршрута начата (макс. 180 с / 2500 шагов; Esc — стоп).")
+            SetTimer(MacroRecSampleTick, 45)
+        }
     }
-    ST.macroRec := true
-    PlayAlertBeep(1046, 120)
-    Flash("● ЗАПИСЬ МАРШРУТА ИДЁТ (Esc — сохранить и остановить)", 2600)
-    Log("[>] Запись маршрута начата (макс. 180 с / 2500 шагов; Esc — стоп).")
-    SetTimer(MacroRecSampleTick, 45)
+    RefreshExtraSettings()
 }
 
 MacroRecSampleTick() {
@@ -9753,32 +9766,42 @@ MacroRecSampleTick() {
     }
 }
 
-MacroStopRec(why := "") {
-    global ST, UI
-    SetTimer(MacroRecCountdownTick, 0)
-    SetTimer(MacroRecSampleTick, 0)
-    ST.macroCountdown := 0
-    if !ST.macroRec
-        return
-    ST.macroRec := false
-    ; Гарантированно закрываем все зажатые в конце записи клавиши событием ku
-    for k, was in ST.macroPrevKeys {
-        if was
-            ST.macroEvents.Push({dt: 25, kind: "ku", a: k, b: 0})
-    }
-    ST.macroPrevKeys := Map()
-    cnt := ST.macroEvents.Length
-    saved := (cnt > 0) ? MacroSave() : false
-    PlayAlertBeep(784, 140)
-    msg := (cnt > 0 && saved)
-        ? ("Маршрут сохранён в macro.txt (" cnt " шагов" (why != "" ? ", " why : "") ").")
-        : "Запись остановлена (движений в окне игры не зафиксировано)."
-    Log("[i] " msg)
-    Flash(msg, 3500)
-    SyncExtraFields()
+MacroStopRec(why := "", expected := "") {
+    global ST
+    previous := Critical("On")
     try {
-        if UI.extGui
-            UI.extResult.Value := msg
+        if ((expected = "cancel" && !ST.macroRecordAt) || (expected = "stop" && !ST.macroRec))
+            return
+        SetTimer(MacroRecCountdownTick, 0)
+        SetTimer(MacroRecSampleTick, 0)
+        countdown := ST.macroRecordAt, ST.macroRecordAt := 0
+        recorded := ST.macroRec, ST.macroRec := false
+        if recorded {
+            ; Закрываем все зажатые в конце записи клавиши событием ku.
+            for k, was in ST.macroPrevKeys {
+                if was
+                    ST.macroEvents.Push({dt:25, kind:"ku", a:k, b:0})
+            }
+            ST.macroPrevKeys := Map()
+            cnt := ST.macroEvents.Length
+            if !cnt {
+                MacroLoad() ; Пустая запись не заменяет маршрут с диска.
+                msg := "Запись завершена без движений. Файл не изменён."
+            } else if MacroSave()
+                msg := "Маршрут сохранён в macro.txt (" cnt " шагов" (why != "" ? ", " why : "") ")."
+            else
+                msg := "Не удалось сохранить macro.txt. Проверьте доступ к папке FORMA."
+        }
+    } finally Critical(previous)
+    if recorded {
+        PlayAlertBeep(784, 140)
+        Log("[i] " msg)
+        Flash(msg, 3500)
+        RefreshExtraRouteFile()
+        ExtraResult(2, msg)
+    } else if countdown {
+        ExtraResult(2, "Отсчёт отменён. Прежний маршрут не изменён.")
+        Flash("Отсчёт записи отменён", 1600)
     }
 }
 
@@ -13011,7 +13034,7 @@ PanelSavePreference(section, values) {
         try IniWrite(value, IniPath(), section, key)
         catch as e {
             ok := false
-            Log("[!] Не удалось сохранить [" section "] " key " в forma.ini: " e.Message)
+            Log("[!] Не удалось сохранить [" section "] " key " в forma.ini" (section = "webhook" ? "." : ": " e.Message))
         }
     }
     if UI.panel
@@ -13273,7 +13296,7 @@ PanelSessionAction(window) {
         return {key:"", text:"Жду окно Fortnite"}
     if window.minimized
         return {key:"", text:"Разверните Fortnite"}
-    if (ST.macroRec || ST.macroCountdown)
+    if (ST.macroRec || ST.macroRecordAt)
         return {key:"", text:"Запись маршрута…"}
     if ST.pickActive
         return {key:"", text:"Захват координат…"}
@@ -13382,6 +13405,7 @@ PanelBadge() {
 UpdateUiStatus() {
     global CFG, ST, UI
     UpdateStatus()
+    RefreshExtraSettings(false)
     p := UI.panel
     if (!p || !UI.visible)
         return
@@ -13664,189 +13688,366 @@ CoordPickTick() {
     Flash(done, 3200)
 }
 
-; Окно настроек v10.0: режим AFK XP (LEGO/Creative), запись маршрута и Discord Webhook.
+; Дополнительные инструменты: одна задача за раз, с отдельным сохранением.
 ShowExtraSettings(*) {
-    global CFG, UI
-    if UI.extGui {
+    global CFG, ST, UI
+    if !UI.extra
+        BuildExtraSettings()
+    d := UI.extra
+    if !d.open {
+        d.open := true
+        d.tabs.Value := (CFG.botMode = "queue" || ST.macroRec || ST.macroRecordAt) ? 2 : 1
         SyncExtraFields()
-        UI.extGui.Show()
-        return
     }
-    g := Gui("-MaximizeBox -DPIScale", FormaTitle() " — AFK XP, маршрут и Discord Webhook")
-    g.BackColor := "0A0E13", UI.extGui := g
-    fnt := "Segoe UI"
-    g.SetFont("s13 bold c38BDF8", fnt)
-    g.AddText("x18 y10 w400 h26", "AFK XP · МАРШРУТ · DISCORD WEBHOOK")
-    g.SetFont("s9 norm cC9D4E0", fnt)
-    bClose := g.AddButton("x446 y10 w80 h26", "Закрыть")
-    bClose.OnEvent("Click", (*) => HideExtraSettings())
+    d.gui.Show("w592 h418")
+    RefreshExtraSettings()
+}
 
-    ; Блок 1: режим AFK XP (LEGO Fortnite / Jam Stage / Creative / Облако)
-    g.SetFont("s9 bold c7BD88F", fnt)
-    g.AddText("x18 y44 w508 h18", "РЕЖИМ «AFK XP» (LEGO / FESTIVAL / CREATIVE / ОБЛАКО)")
-    g.SetFont("s9 norm cC9D4E0", fnt)
-    g.AddText("x18 y68 w210 h20", "Периодическое действие:")
-    UI.ddXpAct := g.AddDropDownList("x236 y65 w290 Choose1"
-        , ["Возвратный шаг (остаёмся на точке)"
-         , "Клик ЛКМ по таймеру (мишень/кнопка)"
-         , "Удержание ЛКМ (авто-сброс вне фокуса)"
-         , "Нажатие [E] по таймеру (монеты/кнопка)"
-         , "Только сдвиг камеры (без клавиш)"])
-    g.AddText("x18 y97 w360 h20", "Интервал действия, сек (2..300):")
-    UI.edXpActSec := g.AddEdit("x416 y94 w110 h23 +Background0C1219 cFFFFFF Center", "18")
-    g.AddText("x18 y125 w380 h20", "Сдвиг камеры 0 px каждые, сек (30..380; таймаут XP = 420):")
-    UI.edXpNudgeSec := g.AddEdit("x416 y122 w110 h23 +Background0C1219 cFFFFFF Center", "285")
-    g.AddText("x18 y153 w380 h20", "Амплитуда осмотра туда-обратно, px (сумма строго 0):")
-    UI.edXpNudgePx := g.AddEdit("x416 y150 w110 h23 +Background0C1219 cFFFFFF Center", "95")
-    g.AddText("x18 y181 w380 h20", "Напоминание собрать XP-монеты, мин (0 = выкл):")
-    UI.edCoinMin := g.AddEdit("x416 y178 w110 h23 +Background0C1219 cFFFFFF Center", "0")
+ExtraXpActions() {
+    static actions := ["move", "click", "hold_lmb", "interact", "nudge_only"]
+    return actions
+}
+ExtraXpTimed(action) => action != "hold_lmb" && action != "nudge_only"
 
-    ; Блок 2: запись и повтор безопасного пользовательского маршрута (macro.txt)
-    g.SetFont("s9 bold cE9C46A", fnt)
-    g.AddText("x18 y214 w508 h18", "СВОЙ МАРШРУТ (СТИЛЬ TINYTASK · ТОЛЬКО БЕЗОПАСНЫЕ КЛАВИШИ)")
-    g.SetFont("s9 norm cC9D4E0", fnt)
-    UI.txtMacroInfo := g.AddText("x18 y236 w508 h18", "Файл macro.txt: не записан")
-    bRecStart := g.AddButton("x18 y258 w162 h28", "Записать (отсчёт 3с)")
-    bRecStop := g.AddButton("x188 y258 w162 h28", "Остановить запись")
-    bRecClear := g.AddButton("x358 y258 w168 h28", "Удалить маршрут")
-    UI.cbMacroQueue := g.AddCheckBox("x18 y292 w508 h22", "Повторять macro.txt в режиме «AFK-очередь» (вместо случайного шага)")
-    bRecStart.OnEvent("Click", (*) => MacroStartRec())
-    bRecStop.OnEvent("Click", (*) => MacroStopRec("вручную"))
-    bRecClear.OnEvent("Click", (*) => OnClearMacro())
+ExtraXpFields() {
+    static fields := [["xpActionSec", "Интервал действия, с (2–300)", 2, 300, true]
+        , ["xpNudgeSec", "Интервал сдвига камеры, с (30–380)", 30, 380, true]
+        , ["xpNudgePx", "Амплитуда сдвига камеры, px (20–260)", 20, 260, true]
+        , ["coinRemindMin", "Напоминание о монетах, мин (0 — выкл.)", 0, 180, false]]
+    return fields
+}
 
-    ; Блок 3: встроенные Discord / HTTPS Webhook-уведомления (WinHTTP COM)
-    g.SetFont("s9 bold c38BDF8", fnt)
-    g.AddText("x18 y324 w508 h18", "DISCORD / HTTPS WEBHOOK (БЕЗ ЗАВИСИМОСТЕЙ, WinHTTP COM)")
-    g.SetFont("s8 norm c8D9BAA", fnt)
-    g.AddText("x18 y344 w508 h18", "Сервер Discord → Настройки → Интеграции → Вебхуки → Копировать URL:")
-    g.SetFont("s9 norm cFFFFFF", fnt)
-    UI.edWebhook := g.AddEdit("x18 y365 w412 h26 Password +Background0C1219 cFFFFFF", "")
-    bWhTest := g.AddButton("x438 y364 w88 h28", "Тест")
-    bWhTest.OnEvent("Click", (*) => OnTestWebhook())
-    g.SetFont("s9 norm cC9D4E0", fnt)
-    UI.cbWhTok := g.AddCheckBox("x18 y398 w252 h21", "При находке жетона (@here)")
-    UI.cbWhStop := g.AddCheckBox("x278 y398 w248 h21", "Сводка при остановке сессии")
-    UI.cbWhRound := g.AddCheckBox("x18 y421 w252 h21", "После каждого раунда")
-    UI.cbWhSave := g.AddCheckBox("x278 y421 w248 h21", "Сохранять URL в forma.ini")
+BuildExtraSettings() {
+    global UI
+    g := Gui("-MaximizeBox", FormaTitle() " — XP, маршрут и Discord")
+    d := {gui:g, open:false, xpEdits:Map(), whChecks:Map(), results:["", "", ""]
+        , routeFile:false, routeAction:"", stateKey:"", test:0, testStatus:""}
+    UI.extGui := g, UI.extra := d
+    g.BackColor := "F6F7F9"
+    g.SetFont("s10", "Segoe UI")
+    tab := d.tabs := g.AddTab3("x16 y16 w560 h328", ["AFK XP", "Маршрут", "Discord"])
+    tab.OnEvent("Change", (*) => RefreshExtraSettings())
 
-    g.SetFont("s9 bold cFFFFFF", fnt)
-    bSaveExt := g.AddButton("x18 y454 w508 h34", "Сохранить настройки XP, маршрута и Webhook")
-    g.SetFont("s8 norm cE9C46A", fnt)
-    UI.extResult := g.AddText("x18 y494 w508 h20", "По умолчанию URL вебхука хранится только в памяти до выхода.")
+    tab.UseTab(1)
+    g.AddText("x34 y65 w178 h24 +0x200", "Действие в AFK XP")
+    names := []
+    for action in ExtraXpActions()
+        names.Push(XpActRu(action))
+    d.xpAction := g.AddDropDownList("x218 y64 w334 Choose1", names)
+    d.xpAction.OnEvent("Change", ExtraChanged.Bind(1))
+    for i, spec in ExtraXpFields() {
+        y := 113 + (i - 1) * 42
+        label := g.AddText("x34 y" y " w386 h27 +0x200", spec[2])
+        edit := g.AddEdit("x425 y" y " w127 h27 Center Limit10")
+        edit.OnEvent("Change", ExtraChanged.Bind(1))
+        d.xpEdits[spec[1]] := edit
+        if (i = 1)
+            d.xpIntervalLabel := label
+    }
+    d.xpHint := g.AddText("x34 y113 w518 h28 +0x200 Hidden", "")
 
-    bSaveExt.OnEvent("Click", (*) => OnSaveExtraSettings())
-    g.OnEvent("Close", (*) => HideExtraSettings())
-    g.OnEvent("Escape", (*) => HideExtraSettings())
-    ApplyWindowChrome(g.Hwnd, true)
-    SyncExtraFields()
-    g.Show("w544 h524")
+    tab.UseTab(2)
+    g.SetFont("s12 bold", "Segoe UI")
+    d.routeTitle := g.AddText("x34 y62 w518 h29", "")
+    g.SetFont("s10 norm", "Segoe UI")
+    d.routeHint := g.AddText("x34 y100 w518 h44", "")
+    d.record := g.AddButton("x34 y150 w220 h34", "Записать маршрут…")
+    d.deleteRoute := g.AddButton("x274 y150 w184 h34 Hidden", "Удалить маршрут…")
+    d.record.OnEvent("Click", OnExtraRouteAction)
+    d.deleteRoute.OnEvent("Click", OnClearMacro)
+    d.routeQueue := g.AddCheckBox("x34 y224 w518 h26", "Повторять маршрут в режиме «AFK-очередь»")
+    d.routeQueue.OnEvent("Click", ExtraChanged.Bind(2))
+    g.AddText("x34 y258 w518 h51", "В DryRun клавиши и движения из маршрута не отправляются.")
+
+    tab.UseTab(3)
+    g.AddText("x34 y62 w518 h21", "HTTPS-адрес вебхука")
+    d.whUrl := g.AddEdit("x34 y88 w364 h27 Password Limit512", "")
+    d.whTest := g.AddButton("x410 y86 w142 h31", "Отправить тест")
+    d.whHint := g.AddText("x34 y128 w518 h50", "")
+    d.whUrl.OnEvent("Change", ExtraChanged.Bind(3))
+    d.whTest.OnEvent("Click", (*) => OnTestWebhook())
+    for i, spec in [["onToken", "При находке жетона (@here)"], ["onStop", "При остановке сеанса"]
+        , ["onRound", "После каждого раунда"], ["saveUrl", "Сохранять адрес в forma.ini"]] {
+        check := g.AddCheckBox("x34 y" (180 + (i - 1) * 32) " w518 h25 Hidden", spec[2])
+        d.whChecks[spec[1]] := check
+        check.OnEvent("Click", ExtraChanged.Bind(3))
+    }
+    tab.UseTab()
+
+    d.save := g.AddButton("x16 y360 w218 h36", "Сохранить AFK XP")
+    d.notice := g.AddText("x250 y361 w326 h46", "")
+    d.save.OnEvent("Click", OnSaveExtraSettings)
+    g.OnEvent("Close", HideExtraSettings)
+    g.OnEvent("Escape", HideExtraSettings)
+    ApplyWindowChrome(g.Hwnd, true, false)
 }
 
 HideExtraSettings(*) {
     global UI
-    if UI.extGui
-        UI.extGui.Hide()
+    if !UI.extra
+        return
+    d := UI.extra, d.open := false, d.test := 0, d.testStatus := ""
+    d.whUrl.Value := "" ; Не держим пароль из несохранённого черновика в скрытом окне.
+    d.gui.Hide()
 }
 
 SyncExtraFields() {
-    global CFG, ST, UI
-    if !UI.extGui
+    global CFG, UI
+    if (!UI.extra || !UI.extra.open)
         return
-    try {
-        xa := CFG.xpAction
-        UI.ddXpAct.Value := (xa = "click") ? 2 : ((xa = "hold_lmb") ? 3
-            : ((xa = "interact") ? 4 : ((xa = "nudge_only") ? 5 : 1)))
-        UI.edXpActSec.Value := CFG.xpActionSec
-        UI.edXpNudgeSec.Value := CFG.xpNudgeSec
-        UI.edXpNudgePx.Value := CFG.xpNudgePx
-        UI.edCoinMin.Value := CFG.coinRemindMin
-        cnt := ST.macroEvents.Length
-        UI.txtMacroInfo.Value := (cnt > 0)
-            ? ("Файл macro.txt: загружено " cnt " шагов (WASD/Space/Shift/Ctrl/E/Q/R/1..5 + мышь)")
-            : "Файл macro.txt: не записан (Esc/Alt/F-клавиши никогда не пишутся)"
-        UI.cbMacroQueue.Value := CFG.macroInQueue ? 1 : 0
-        UI.edWebhook.Value := CFG.webhookUrl
-        UI.cbWhTok.Value := CFG.webhookToken ? 1 : 0
-        UI.cbWhStop.Value := CFG.webhookStop ? 1 : 0
-        UI.cbWhRound.Value := CFG.webhookRound ? 1 : 0
-        UI.cbWhSave.Value := CFG.webhookSave ? 1 : 0
+    d := UI.extra
+    for i, action in ExtraXpActions() {
+        if (action = CFG.xpAction) {
+            d.xpAction.Value := i
+            break
+        }
     }
+    for key, ctrl in d.xpEdits
+        ctrl.Value := Format("{:g}", CFG.%key%)
+    d.routeQueue.Value := CFG.macroInQueue ? 1 : 0
+    d.whUrl.Value := CFG.webhookUrl
+    d.whChecks["onToken"].Value := CFG.webhookToken ? 1 : 0
+    d.whChecks["onStop"].Value := CFG.webhookStop ? 1 : 0
+    d.whChecks["onRound"].Value := CFG.webhookRound ? 1 : 0
+    d.whChecks["saveUrl"].Value := CFG.webhookSave ? 1 : 0
+    d.results := ["", "", ""], d.test := 0, d.testStatus := ""
+    RefreshExtraRouteFile()
+    RefreshExtraSettings()
+}
+
+ExtraCanEditInput() {
+    global ST
+    return PanelCanEditSetup() && !ST.pickActive && !ST.macroRec && !ST.macroRecordAt
+}
+
+RefreshExtraRouteFile() {
+    global CFG, UI
+    if UI.extra {
+        attrs := FileExist(CFG.macroFile)
+        UI.extra.routeFile := attrs != "" && !InStr(attrs, "D")
+    }
+}
+
+RefreshExtraSettings(force := true) {
+    global ST, UI
+    if (!UI.extra || !UI.extra.open)
+        return
+    d := UI.extra, page := d.tabs.Value, canEdit := ExtraCanEditInput()
+    left := ST.macroRecordAt ? Max(1, Ceil((ST.macroRecordAt - A_TickCount) / 1000)) : 0
+    key := page "|" canEdit "|" ST.macroRec "|" left
+    if (!force && d.stateKey = key)
+        return
+    d.stateKey := key
+    d.save.Text := ["Сохранить AFK XP", "Сохранить повтор", "Сохранить уведомления"][page]
+    d.save.Enabled := page = 3 || canEdit
+    d.notice.Value := !d.save.Enabled ? "Остановите сеанс или завершите текущее действие, чтобы сохранить."
+        : (d.results[page] != "" ? d.results[page] : "Сохраняет только эту вкладку.")
+    switch page {
+        case 1:
+            action := ExtraXpActions()[d.xpAction.Value], timed := ExtraXpTimed(action)
+            d.xpEdits["xpActionSec"].Visible := timed, d.xpIntervalLabel.Visible := timed
+            d.xpHint.Visible := !timed
+            d.xpHint.Value := action = "hold_lmb" ? "Для удержания ЛКМ интервал не используется."
+                : "В этом режиме отдельного действия по таймеру нет."
+        case 2:
+            steps := ST.macroEvents.Length
+            if ST.macroRec {
+                d.routeAction := "stop", d.record.Text := "Завершить запись"
+                d.routeTitle.Value := "Идёт запись маршрута"
+                d.routeHint.Value := "Движения записываются только в активном окне Fortnite. Esc — завершить запись."
+            } else if ST.macroRecordAt {
+                d.routeAction := "cancel", d.record.Text := "Отменить отсчёт"
+                d.routeTitle.Value := "Запись через " left " с"
+                d.routeHint.Value := "Переключитесь в Fortnite. Esc — отменить отсчёт."
+            } else {
+                d.routeAction := canEdit ? "start" : "", d.record.Text := "Записать маршрут…"
+                d.routeTitle.Value := steps ? "Маршрут загружен · шагов: " steps : (d.routeFile ? "В файле нет загруженного маршрута" : "Маршрута пока нет")
+                d.routeHint.Value := !canEdit ? "Запись доступна после остановки сеанса и завершения текущего действия."
+                    : (steps ? "Новая запись с движениями заменит сохранённый маршрут. Перед стартом — отсчёт 3 секунды."
+                        : "Нажмите «Записать маршрут…», затем переключитесь в Fortnite.")
+            }
+            d.record.Enabled := d.routeAction != ""
+            d.deleteRoute.Visible := (steps || d.routeFile) && !ST.macroRec && !ST.macroRecordAt
+            d.deleteRoute.Enabled := canEdit
+        case 3:
+            url := Trim(d.whUrl.Value), valid := ValidateWebhookUrl(url)
+            d.whTest.Enabled := valid && !d.test
+            for key, check in d.whChecks
+                check.Visible := valid
+            if (url = "")
+                hint := "Вставьте адрес из настроек интеграции Discord. Пустой адрес отключает уведомления при сохранении."
+            else if !valid
+                hint := "Нужен публичный HTTPS-адрес вебхука без пробелов."
+            else if (d.testStatus != "")
+                hint := d.testStatus
+            else if d.whChecks["saveUrl"].Value
+                hint := "Адрес будет записан в forma.ini. Не делитесь этим файлом без проверки."
+            else
+                hint := "После сохранения адрес будет действовать до выхода из FORMA, без записи адреса в файл."
+            d.whHint.Value := hint
+    }
+}
+
+ExtraChanged(page, source, *) {
+    global UI
+    d := UI.extra
+    if !d.open
+        return
+    d.results[page] := ""
+    if (page = 3 && source = d.whUrl)
+        d.test := 0, d.testStatus := ""
+    RefreshExtraSettings()
+}
+
+ExtraResult(page, text) {
+    global UI
+    if UI.extra {
+        UI.extra.results[page] := text
+        RefreshExtraSettings()
+    }
+}
+
+OnExtraRouteAction(*) {
+    global UI
+    d := UI.extra
+    if (!d.open || d.tabs.Value != 2)
+        return
+    ; Запоздалый «Завершить»/«Отменить» никогда не запускает новую запись.
+    if (d.routeAction = "stop" || d.routeAction = "cancel")
+        MacroStopRec("вручную", d.routeAction)
+    else if (d.routeAction = "start") {
+        d.results[2] := ""
+        MacroStartRec()
+    }
+    RefreshExtraSettings()
 }
 
 OnClearMacro(*) {
     global CFG, ST, UI
-    MacroStopRec()
-    MacroPlayReset()
-    ST.macroEvents := []
+    d := UI.extra
+    if (!d.open || !ExtraCanEditInput() || (!ST.macroEvents.Length && !d.routeFile))
+        return
+    if (MsgBox("Удалить сохранённый маршрут macro.txt?", "FORMA — удалить маршрут", "YesNo Icon! Default2") != "Yes")
+        return
+    previous := Critical("On")
     try {
-        if FileExist(CFG.macroFile)
-            FileDelete(CFG.macroFile)
-    }
-    SyncExtraFields()
-    msg := "Маршрут macro.txt удалён."
-    Log("[i] " msg)
-    try UI.extResult.Value := msg
-    Flash(msg, 2200)
+        if (!d.open || !ExtraCanEditInput())
+            return
+        try {
+            if FileExist(CFG.macroFile)
+                FileDelete(CFG.macroFile)
+        } catch {
+            ExtraResult(2, "Не удалось удалить macro.txt. Проверьте доступ к файлу.")
+            return
+        }
+        MacroPlayReset()
+        ST.macroEvents := []
+    } finally Critical(previous)
+    RefreshExtraRouteFile()
+    ExtraResult(2, "Маршрут удалён. Настройка повтора не изменена.")
+    Log("[i] Маршрут macro.txt удалён.")
 }
 
-OnTestWebhook(*) {
-    global CFG, UI
-    try CFG.webhookUrl := Trim(UI.edWebhook.Value)
-    if (CFG.webhookUrl = "") {
-        msg := "Вставьте HTTPS URL вебхука Discord и нажмите «Тест»."
-        try UI.extResult.Value := msg
-        Flash(msg, 2800)
+OnTestWebhook(queue := 0) {
+    global UI
+    d := UI.extra
+    if (!d || !d.open || d.tabs.Value != 3 || d.test)
+        return false
+    url := Trim(d.whUrl.Value)
+    if !ValidateWebhookUrl(url)
+        return false
+    attempt := {}, d.test := attempt, d.testStatus := "Отправляю тестовое сообщение. Настройки не меняются."
+    RefreshExtraSettings()
+    queue := queue ? queue : QueueWebhook
+    queue.Call(url, "🔔 " FormaTitle() " — проверка уведомлений.", "тест", FinishWebhookTest.Bind(attempt))
+    return true
+}
+
+FinishWebhookTest(attempt, ok, detail) {
+    global UI
+    d := UI.extra
+    if (!d || !d.open || d.test != attempt)
         return
-    }
-    if !ValidateWebhookUrl(CFG.webhookUrl) {
-        msg := "Некорректный адрес: нужен публичный https://... URL без пробелов."
-        try UI.extResult.Value := msg
-        Flash(msg, 3200)
-        return
-    }
-    try UI.extResult.Value := "Отправляю тестовое сообщение..."
-    testMsg := "🔔 **" FormaTitle() " — тест уведомлений** · связь работает!"
-        . " · Всего раундов: " CFG.totalRounds
-        . " · [E]: " CFG.totalChests " (шанс " FmtOdds(CFG.totalChests, CFG.treasureHour) ")"
-    SendWebhookAsync(testMsg, "тест", true)
+    d.test := 0
+    d.testStatus := (ok ? "Тест доставлен" : "Тест не доставлен") " (" detail "). Настройки не изменены."
+    RefreshExtraSettings()
 }
 
 OnSaveExtraSettings(*) {
     global CFG, ST, UI
-    xa := UI.ddXpAct.Value
-    CFG.xpAction := (xa = 2) ? "click" : ((xa = 3) ? "hold_lmb"
-        : ((xa = 4) ? "interact" : ((xa = 5) ? "nudge_only" : "move")))
-    CFG.xpActionSec := ParseNumSafe(UI.edXpActSec.Value, 18, 2, 300, true)
-    CFG.xpNudgeSec := ParseNumSafe(UI.edXpNudgeSec.Value, 285, 30, 380, true)
-    CFG.xpNudgePx := ParseNumSafe(UI.edXpNudgePx.Value, 95, 20, 260, true)
-    CFG.coinRemindMin := ParseNumSafe(UI.edCoinMin.Value, 0, 0, 180, false)
-    if (CFG.xpAction != "hold_lmb")
-        XpReleaseLmb()
-    ST.coinNextAt := 0
-    if (ST.running && CFG.botMode = "xp")
-        ST.xpNextNudgeAt := A_TickCount + XpNextNudgeDelayMs()
-    CFG.macroInQueue := UI.cbMacroQueue.Value ? true : false
-    if !CFG.macroInQueue
-        MacroPlayReset()
-    CFG.webhookUrl := Trim(UI.edWebhook.Value)
-    CFG.webhookToken := UI.cbWhTok.Value ? true : false
-    CFG.webhookStop := UI.cbWhStop.Value ? true : false
-    CFG.webhookRound := UI.cbWhRound.Value ? true : false
-    CFG.webhookSave := UI.cbWhSave.Value ? true : false
-    if (CFG.webhookUrl != "" && !ValidateWebhookUrl(CFG.webhookUrl)) {
-        warn := "Проверьте URL вебхука: допускается только публичный https://..."
-        try UI.extResult.Value := warn
-        Flash(warn, 3400)
+    d := UI.extra
+    if (!d || !d.open)
+        return
+    page := d.tabs.Value
+    if (page != 3 && !ExtraCanEditInput()) {
+        RefreshExtraSettings()
         return
     }
-    ok := SaveSettings()
-    UpdateStatus()
-    msg := ok ? ("Сохранено: XP «" XpActRu(CFG.xpAction) "» · камера ~" CFG.xpNudgeSec " с"
-        . (CFG.webhookUrl != "" ? (CFG.webhookSave ? " · Webhook в INI" : " · Webhook в ОЗУ") : ""))
-        : "Не удалось записать forma.ini — см. журнал."
-    try UI.extResult.Value := msg
-    Log("[i] " msg)
-    Flash(msg, 3000)
+    switch page {
+        case 1:
+            action := ExtraXpActions()[d.xpAction.Value], values := Map("xpAction", action)
+            for spec in ExtraXpFields() {
+                key := spec[1]
+                if (key = "xpActionSec" && !ExtraXpTimed(action))
+                    continue
+                edit := d.xpEdits[key], value := ParseNumSafe(edit.Value, -1, spec[3], spec[4], spec[5])
+                if (value < 0) {
+                    ExtraResult(1, "Введите число в поле «" spec[2] "».")
+                    edit.Focus()
+                    return
+                }
+                values[key] := value
+            }
+            previous := Critical("On")
+            try {
+                if !ExtraCanEditInput()
+                    return
+                for key, value in values
+                    CFG.%key% := value
+                ST.coinNextAt := 0
+            } finally Critical(previous)
+            for key, value in values {
+                if d.xpEdits.Has(key)
+                    d.xpEdits[key].Value := Format("{:g}", value)
+            }
+            section := "xp", msg := "Настройки AFK XP сохранены."
+        case 2:
+            previous := Critical("On")
+            try {
+                if !ExtraCanEditInput()
+                    return
+                CFG.macroInQueue := !!d.routeQueue.Value
+                if !CFG.macroInQueue
+                    MacroPlayReset()
+            } finally Critical(previous)
+            values := Map("macroInQueue", CFG.macroInQueue ? 1 : 0)
+            section := "afk", msg := "Настройка повтора сохранена."
+        case 3:
+            url := Trim(d.whUrl.Value)
+            if (url != "" && !ValidateWebhookUrl(url)) {
+                ExtraResult(3, "Адрес неверен. Рабочий адрес и настройки не изменены.")
+                d.whUrl.Focus()
+                return
+            }
+            CFG.webhookUrl := url, CFG.webhookSave := url != "" && !!d.whChecks["saveUrl"].Value
+            values := Map("saveUrl", CFG.webhookSave ? 1 : 0, "url", CFG.webhookSave ? url : "")
+            if (url != "") {
+                CFG.webhookToken := !!d.whChecks["onToken"].Value
+                CFG.webhookStop := !!d.whChecks["onStop"].Value
+                CFG.webhookRound := !!d.whChecks["onRound"].Value
+                values["onToken"] := CFG.webhookToken ? 1 : 0
+                values["onStop"] := CFG.webhookStop ? 1 : 0
+                values["onRound"] := CFG.webhookRound ? 1 : 0
+            } else
+                d.whChecks["saveUrl"].Value := 0
+            section := "webhook", msg := url = "" ? "Уведомления выключены."
+                : (CFG.webhookSave ? "Уведомления сохранены. Адрес записан в forma.ini." : "Адрес применяется до выхода. В файл не записан.")
+    }
+    ok := PanelSavePreference(section, values)
+    ExtraResult(page, ok ? msg : "Применено, но не полностью сохранено. Проверьте доступ к forma.ini.")
+    if ok
+        Log("[i] " msg)
+    UpdateUiStatus()
 }
 
 GetSelectedRefSize() {
@@ -14550,7 +14751,7 @@ OnStart(expectedGen := 0, expectedHwnd := 0) {
     prev := Critical("On")
     ; Автовозобновление не может отменить ручной стоп или чужой активный запуск.
     if ((expectedGen && (expectedGen != ST.startGeneration || ST.running || ST.startWorkers > 0 || ST.mouseCalActive))
-        || (expectedHwnd && (ST.macroRec || ST.macroCountdown || ST.pickActive || ST.stopActionKind != ""))) {
+        || (expectedHwnd && (ST.macroRec || ST.macroRecordAt || ST.pickActive || ST.stopActionKind != ""))) {
         Critical(prev)
         return
     }
@@ -14575,6 +14776,11 @@ OnStart(expectedGen := 0, expectedHwnd := 0) {
     if (ST.mouseCalWorkers > 0 || ST.stopWorkers > 0 || ST.tickLiveCount > 0 || ST.inputReleasesLive > 0 || ST.inputDownsLive > 0) {
         Critical(prev)
         Flash("Жду завершения старых действий; затем нажмите Старт", 3500)
+        return
+    }
+    if (ST.macroRec || ST.macroRecordAt) {
+        Critical(prev)
+        Flash("Завершите запись маршрута или отмените отсчёт (Esc)", 2600)
         return
     }
     ST.startWorkers += 1, startGen := ST.startGeneration
@@ -14825,7 +15031,7 @@ OnPause(expectedAction := "", expectedGen := 0) {
 OnStop(reason := "", *) {
     global CFG, ST, MC_RAW
     ; Если шла запись маршрута или захват координат — Esc завершает их
-    if (ST.macroRec || ST.macroCountdown > 0) {
+    if (ST.macroRec || ST.macroRecordAt) {
         MacroStopRec("Esc")
         return
     }

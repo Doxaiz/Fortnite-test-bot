@@ -27,7 +27,7 @@ RunPanelTests() {
         PanelCheck(!UI.gui && !ST.running && !UI.hkKeys.Length, "#Include не запускает FORMA")
         DirCreate(folder)
         CFG.iniFile := folder "\forma.ini", CFG.logFile := folder "\run.log"
-        CFG.tokenFile := folder "\ЖЕТОН_НАЙДЕН.txt"
+        CFG.tokenFile := folder "\ЖЕТОН_НАЙДЕН.txt", CFG.macroFile := folder "\macro.txt"
         CFG.winTitle := "ahk_class FORMA_NoSuchWindow_ForPanelTest"
         CFG.winExe := "ahk_exe FORMA_NoSuchProcess_ForPanelTest.exe"
         CFG.hideFromCapture := false, CFG.cloudGaming := false, CFG.keepAwake := false
@@ -49,6 +49,9 @@ RunPanelTests() {
         IniWrite(75.5, CFG.iniFile, "afk", "stopAfterMin")
         IniWrite(7, CFG.iniFile, "afk", "maxRounds")
         IniWrite(43, CFG.iniFile, "afk", "squadGraceSec")
+        IniWrite("hold_lmb", CFG.iniFile, "xp", "xpAction")
+        IniWrite(41, CFG.iniFile, "xp", "xpActionSec")
+        IniWrite("2.75", CFG.iniFile, "xp", "coinRemindMin")
         IniWrite("F10", CFG.iniFile, "keys", "start")
         LoadSettings()
         SetDpiAware()
@@ -60,8 +63,8 @@ RunPanelTests() {
         TestPanelWindows(folder)
         FileAppend("OK: TestPanelWindows`n", "*", "UTF-8-RAW")
         for test in [TestPanelNavigation, TestPanelJournal, TestPanelTheme, TestPanelSettings, TestPanelCoordinates
-            , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport
-            , TestPanelStartupProbe, TestPanelFallback] {
+            , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelExtraXp, TestPanelExtraRoute, TestPanelExtraDiscord
+            , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport, TestPanelStartupProbe, TestPanelFallback] {
             test()
             FileAppend("OK: " test.Name "`n", "*", "UTF-8-RAW")
         }
@@ -310,12 +313,12 @@ TestPanelNavigation() {
     PanelCheck(PanelIsVisible(UI.afkGui) && UI.afkTabs.Value = 2 && PanelIsVisible(UI.ddPerf) && !PanelIsVisible(UI.edMatchMin)
         , "отдельный вход в окно и ЦП")
     HideAfkSettings()
-    for item in [[UI.btnExt, "extGui"], [UI.btnKeys, "keyGui"]] {
-        PanelClick(item[1])
-        dialog := UI.%item[2]%
-        PanelCheck(dialog && PanelIsVisible(dialog), "открывается существующий диалог " item[2])
-        dialog.Hide()
-    }
+    PanelClick(UI.btnExt)
+    PanelCheck(UI.extGui && PanelIsVisible(UI.extGui), "открываются инструменты XP, маршрута и Discord")
+    HideExtraSettings()
+    PanelClick(UI.btnKeys)
+    PanelCheck(UI.keyGui && PanelIsVisible(UI.keyGui), "открываются горячие клавиши")
+    HideKeySettings()
     PanelCheck(Number(UI.edMatchMin.Value) = CFG.matchMaxMin && UI.cbTeam.Value && UI.cbSquad.Value
         && UI.edStart.Value = CFG.hkStart, "диалоги читают текущую конфигурацию, в том числе отряд")
     PanelClick(p.backSettings)
@@ -715,6 +718,197 @@ TestPanelCoordEditor() {
     PanelChooseCombo(p.coordPick, 1)
 }
 
+PanelOpenExtra(page := 0) {
+    global UI
+    PanelSelectAdvanced()
+    PanelClick(UI.btnExt)
+    d := UI.extra
+    PanelCheck(d.open && PanelIsVisible(d.gui), "открыто окно XP, маршрута и Discord")
+    if page {
+        d.tabs.Value := page
+        RefreshExtraSettings()
+    }
+    return d
+}
+
+TestPanelExtraXp() {
+    global CFG, ST
+    ini := CFG.iniFile, before := FileRead(ini), log := FileRead(CFG.logFile, "UTF-8"), epoch := ST.inputEpoch
+    d := PanelOpenExtra()
+    PanelCheck(d.tabs.Value = 2 && PanelIsVisible(d.record) && !PanelIsVisible(d.xpAction) && !PanelIsVisible(d.whUrl)
+        && FileRead(ini) == before && FileRead(CFG.logFile, "UTF-8") == log, "для очереди открывается маршрут, без записи и побочных действий")
+    PanelPress(d.tabs, 0x25) ; Стрелка влево на вкладках.
+    PanelCheck(d.tabs.Value = 1 && d.save.Text = "Сохранить AFK XP" && PanelIsVisible(d.xpAction)
+        && !PanelIsVisible(d.record) && !PanelIsVisible(d.whUrl), "клавиатура открывает ровно одну задачу")
+    interval := d.xpEdits["xpActionSec"], coin := d.xpEdits["coinRemindMin"]
+    PanelCheck(d.xpAction.Value = 3 && !PanelIsVisible(interval) && PanelIsVisible(d.xpHint)
+        && Number(interval.Value) = 41 && Number(coin.Value) = 2.75, "удержанию ЛКМ не нужен интервал, точные значения сохранены")
+    PanelChooseCombo(d.xpAction, 4)
+    PanelCheck(PanelIsVisible(interval) && !PanelIsVisible(d.xpHint), "для периодического действия интервал появляется")
+    PanelType(interval, "91")
+    PanelChooseCombo(d.xpAction, 5)
+    PanelCheck(!PanelIsVisible(interval) && InStr(d.xpHint.Value, "по таймеру нет"), "режим только камеры скрывает интервал")
+    d.tabs.Value := 3
+    RefreshExtraSettings()
+    PanelType(d.whUrl, "несохранённый неверный адрес")
+    d.tabs.Value := 1
+    RefreshExtraSettings()
+    PanelType(d.xpEdits["xpNudgeSec"], "?")
+    PanelClick(d.save)
+    PanelCheck(InStr(d.notice.Value, "Введите число") && CFG.xpAction = "hold_lmb" && FileRead(ini) == before
+        , "неверное число не применяет ни одно поле вкладки")
+    PanelType(d.xpEdits["xpNudgeSec"], "89")
+    PanelType(coin, "3,75")
+    ST.running := true
+    try {
+        OnSaveExtraSettings() ; Запоздалое событие, до следующего тика статуса.
+        PanelCheck(!d.save.Enabled && FileRead(ini) == before && CFG.xpAction = "hold_lmb"
+            && InStr(d.notice.Value, "Остановите"), "AFK XP не меняет действие во время сеанса")
+    } finally {
+        ST.running := false
+        UpdateUiStatus()
+    }
+    afk := IniRead(ini, "afk"), wh := IniRead(ini, "webhook"), mode := IniRead(ini, "mode"), uiState := IniRead(ini, "ui")
+    PanelClick(d.save)
+    PanelCheck(CFG.xpAction = "nudge_only" && CFG.xpActionSec = 41 && CFG.xpNudgeSec = 89 && CFG.coinRemindMin = 3.75
+        && IniRead(ini, "xp", "xpAction") = "nudge_only" && Number(IniRead(ini, "xp", "xpActionSec")) = 41
+        && Number(IniRead(ini, "xp", "coinRemindMin")) = 3.75 && InStr(d.notice.Value, "сохранены")
+        , "AFK XP сохраняется со старым скрытым интервалом")
+    PanelCheck(IniRead(ini, "afk") == afk && IniRead(ini, "webhook") == wh && IniRead(ini, "mode") == mode
+        && IniRead(ini, "ui") == uiState && CFG.webhookUrl = "" && ST.inputEpoch = epoch && !ST.captureSeq && !ST.held.Count
+        , "сохранение AFK XP не касается других вкладок и не отправляет ввод")
+    d.tabs.Value := 3
+    RefreshExtraSettings()
+    PanelCheck(d.whUrl.Value = "несохранённый неверный адрес", "сохранение соседней вкладки не теряет черновик")
+    HideExtraSettings()
+    PanelCheck(!d.open && !PanelIsVisible(d.gui) && d.whUrl.Value = "", "закрытие убирает несохранённый адрес из формы")
+}
+
+TestPanelExtraRoute() {
+    global CFG, ST, UI
+    path := CFG.macroFile, payload := "# FORMA-MACRO v1`n20|mv|1|0`n"
+    FileAppend(payload, path, "UTF-8")
+    PanelCheck(MacroLoad() = 1, "маршрут из тестового файла загружен")
+    ini := CFG.iniFile, before := FileRead(ini), epoch := ST.inputEpoch, gen := ST.startGeneration
+    d := PanelOpenExtra(2)
+    PanelCheck(d.routeTitle.Value = "Маршрут загружен · шагов: 1" && d.record.Text = "Записать маршрут…"
+        && d.record.Enabled && PanelIsVisible(d.deleteRoute), "у готового маршрута виден его статус и одна кнопка записи")
+    d.routeQueue.Value := 1
+    ST.running := true
+    try {
+        OnExtraRouteAction() ; Нажатие пришло под старой подписью «Записать маршрут».
+        PanelCheck(!ST.macroRecordAt && !ST.macroRec && !d.record.Enabled && !d.save.Enabled, "не начинаем запись во время сеанса")
+        OnClearMacro()
+        OnSaveExtraSettings()
+        PanelCheck(FileRead(path, "UTF-8") == payload && FileRead(ini) == before, "запись, удаление и сохранение закрыты во время сеанса")
+    } finally {
+        ST.running := false
+        UpdateUiStatus()
+    }
+    try {
+        PanelClick(d.record)
+        PanelCheck(ST.macroRecordAt > A_TickCount && !ST.macroRec && d.record.Text = "Отменить отсчёт"
+            && !PanelIsVisible(d.deleteRoute) && !d.save.Enabled, "при отсчёте остаётся только отмена, без удаления или сохранения")
+        ST.macroRecordAt := A_TickCount + 750 ; Последняя секунда тоже считается отсчётом.
+        UpdateUiStatus()
+        PanelCheck(d.routeTitle.Value = "Запись через 1 с" && d.record.Text = "Отменить отсчёт", "кнопка не меняется до конца последней секунды")
+        OnStart()
+        PanelCheck(!ST.running && !ST.startWorkers && ST.startGeneration = gen && ST.macroRecordAt, "хоткей старта ничего не запускает во время отсчёта")
+        PanelClick(d.record)
+        MacroRecCountdownTick()
+        PanelCheck(!ST.macroRec && !ST.macroRecordAt && ST.macroEvents.Length = 1 && FileRead(path, "UTF-8") == payload
+            && InStr(d.notice.Value, "Отсчёт отменён"), "отмена в конце отсчёта не трогает файл и не запускает запись")
+        PanelClick(d.record)
+        OnStop("Esc")
+        PanelCheck(!ST.macroRecordAt && !ST.macroRec && FileRead(path, "UTF-8") == payload
+            && PanelIsVisible(UI.btnEmergency), "тот же отсчёт можно отменить аварийным Esc")
+        ; Сымитируем начало без чтения клавиатуры и мыши: запоздалая «Отмена» не должна ничего сохранять.
+        ST.macroRec := true, ST.macroEvents := [], d.routeAction := "cancel"
+        OnExtraRouteAction()
+        PanelCheck(ST.macroRec && d.record.Text = "Завершить запись", "устаревшая кнопка не завершает уже начавшуюся запись")
+        PanelClick(d.record)
+        PanelCheck(!ST.macroRec && ST.macroEvents.Length = 1 && InStr(d.notice.Value, "Файл не изменён")
+            && FileRead(path, "UTF-8") == payload && d.routeQueue.Value = 1, "пустая запись сохраняет прежний маршрут и черновик повтора")
+    } finally {
+        SetTimer(MacroRecCountdownTick, 0)
+        SetTimer(MacroRecSampleTick, 0)
+        ST.macroRec := false, ST.macroRecordAt := 0
+    }
+    xp := IniRead(ini, "xp"), wh := IniRead(ini, "webhook")
+    PanelClick(d.save)
+    PanelCheck(CFG.macroInQueue && IniRead(ini, "afk", "macroInQueue") = 1 && IniRead(ini, "xp") == xp
+        && IniRead(ini, "webhook") == wh && ST.inputEpoch = epoch, "сохранение повтора меняет только свой ключ")
+    PanelClickConfirm(d.deleteRoute, "FORMA — удалить маршрут", 7) ; IDNO
+    PanelCheck(FileRead(path, "UTF-8") == payload && ST.macroEvents.Length = 1, "удаление маршрута можно отменить")
+    PanelClickConfirm(d.deleteRoute, "FORMA — удалить маршрут", 6) ; IDYES
+    PanelCheck(!FileExist(path) && !ST.macroEvents.Length && !PanelIsVisible(d.deleteRoute) && CFG.macroInQueue
+        && d.routeTitle.Value = "Маршрута пока нет", "подтверждённое удаление не меняет настройку повтора")
+    d.routeQueue.Value := 0
+    PanelClick(d.save)
+    HideExtraSettings()
+}
+
+PanelQueueWebhookFixture(url, text, tag, reply) {
+    global PanelWebhookRequest
+    PanelWebhookRequest := {url:url, text:text, tag:tag, reply:reply}
+}
+
+TestPanelExtraDiscord() {
+    global CFG, ST, PanelWebhookRequest
+    ini := CFG.iniFile, d := PanelOpenExtra(3), before := FileRead(ini), last := ST.webhookLastAt, status := ST.webhookStatus
+    for key, check in d.whChecks
+        PanelCheck(!PanelIsVisible(check), "без адреса скрыты параметры уведомлений: " key)
+    PanelCheck(d.whUrl.Value = "" && !d.whTest.Enabled && !PanelIsVisible(d.xpAction) && !PanelIsVisible(d.record)
+        && (WinGetStyle("ahk_id " d.whUrl.Hwnd) & 0x20), "Discord открывается без лишних полей, адрес замаскирован")
+    PanelWebhookRequest := 0
+    PanelType(d.whUrl, "http://example.invalid/blocked")
+    PanelCheck(!d.whTest.Enabled && !OnTestWebhook(PanelQueueWebhookFixture) && !PanelWebhookRequest
+        && InStr(d.whHint.Value, "Нужен публичный HTTPS"), "неверный адрес нельзя отправить на тест")
+    address := "https://example.invalid/fixture/first", draft := "https://example.invalid/fixture/second"
+    PanelType(d.whUrl, address)
+    PanelCheck(d.whTest.Enabled && PanelIsVisible(d.whChecks["saveUrl"]) && !d.whChecks["saveUrl"].Value
+        , "сохранение адреса в файл — отдельная опция после ввода адреса")
+    PanelCheck(OnTestWebhook(PanelQueueWebhookFixture) && !d.whTest.Enabled && PanelWebhookRequest.url = address
+        && PanelWebhookRequest.tag = "тест" && InStr(PanelWebhookRequest.text, "проверка уведомлений")
+        && !InStr(PanelWebhookRequest.text, address) && !InStr(PanelWebhookRequest.text, "Всего раундов"), "явный тест берёт черновик без статистики")
+    PanelCheck(!OnTestWebhook(PanelQueueWebhookFixture) && FileRead(ini) == before && CFG.webhookUrl = ""
+        && ST.webhookLastAt = last && ST.webhookStatus = status, "тест не включает уведомления, не пишет настройки и не блокирует рабочую отправку")
+    PanelWebhookRequest.reply.Call(true, "HTTP 204")
+    PanelCheck(d.whTest.Enabled && InStr(d.whHint.Value, "Тест доставлен"), "ответ виден прямо на вкладке")
+    PanelCheck(OnTestWebhook(PanelQueueWebhookFixture), "можно повторить тест явно")
+    oldReply := PanelWebhookRequest.reply
+    PanelType(d.whUrl, draft)
+    oldReply.Call(false, "HTTP 404")
+    PanelCheck(d.whTest.Enabled && !InStr(d.whHint.Value, "Тест"), "ответ старого теста не относится к новому адресу")
+    afk := IniRead(ini, "afk"), xp := IniRead(ini, "xp")
+    d.whChecks["onRound"].Value := 1, d.whChecks["saveUrl"].Value := 1
+    PanelClick(d.save)
+    PanelCheck(CFG.webhookSave && CFG.webhookUrl = draft && IniRead(ini, "webhook", "url") = draft
+        && IniRead(ini, "webhook", "saveUrl") = 1 && IniRead(ini, "webhook", "onRound") = 1, "явное согласие записывает адрес и события")
+    before := FileRead(ini)
+    PanelType(d.whUrl, "http://example.invalid/blocked")
+    PanelClick(d.save)
+    PanelCheck(CFG.webhookUrl = draft && FileRead(ini) == before && InStr(d.notice.Value, "Адрес неверен")
+        , "неверный черновик не заменяет рабочие настройки")
+    PanelType(d.whUrl, address)
+    d.whChecks["saveUrl"].Value := 0
+    PanelClick(d.save)
+    PanelCheck(CFG.webhookUrl = address && !CFG.webhookSave && IniRead(ini, "webhook", "url", "нет") = ""
+        && IniRead(ini, "webhook", "saveUrl") = 0 && InStr(d.notice.Value, "до выхода"), "адрес можно применять без записи в файл")
+    PanelType(d.whUrl, "")
+    PanelClick(d.save)
+    log := FileRead(CFG.logFile, "UTF-8")
+    PanelCheck(CFG.webhookUrl = "" && InStr(d.notice.Value, "Уведомления выключены") && !PanelIsVisible(d.whChecks["onRound"])
+        && CFG.webhookRound && IniRead(ini, "webhook", "onRound") = 1 && IniRead(ini, "afk") == afk && IniRead(ini, "xp") == xp
+        && !InStr(log, address) && !InStr(log, draft) && !InStr(BuildStartupReport(), draft)
+        , "отключение не меняет выбранные события и не раскрывает адрес в отчёте или журнале")
+    ; Не оставляем даже синтетической настройки доставки в следующих тестах.
+    CFG.webhookRound := false
+    IniWrite(0, ini, "webhook", "onRound")
+    PanelWebhookRequest := 0
+    HideExtraSettings()
+}
+
 TestPanelClock() {
     global CFG, ST, UI
     PanelSelectView("home")
@@ -852,24 +1046,24 @@ TestPanelFinds() {
     PanelCheck(UI.findingsSession.Value = "За сеанс: 2" && UI.findingsTotal.Value = "Всего: 9" && p.resetFinds.Enabled
         , "сброс находится рядом с реальными счётчиками")
     CFG.totalRounds := 13, ST.rounds := 3
-    PanelClickReset(p.resetFinds, 7) ; IDNO
+    PanelClickConfirm(p.resetFinds, "FORMA — сброс находок", 7) ; IDNO
     PanelCheck(CFG.totalTokens = 9 && ST.tokensFound = 2, "сброс можно отменить")
-    PanelClickReset(p.resetFinds, 6) ; IDYES
+    PanelClickConfirm(p.resetFinds, "FORMA — сброс находок", 6) ; IDYES
     PanelCheck(!CFG.totalTokens && !ST.tokensFound && CFG.totalRounds = 13 && ST.rounds = 3
         && IniRead(CFG.iniFile, "stats", "totalTokens") = "0" && FileRead(CFG.tokenFile, "UTF-8") == payload
         && UI.findingsTotal.Value = "Всего: 0" && !p.resetFinds.Enabled, "сброс только счётчиков находок, история и раунды сохранены")
 }
 
-PanelClickReset(control, answer) {
-    reply := PanelAnswerReset.Bind(answer)
+PanelClickConfirm(control, title, answer) {
+    reply := PanelAnswerConfirm.Bind(title, answer)
     SetTimer(reply, 90)
     PanelClick(control)
     Sleep(300)
     SetTimer(reply, 0)
 }
 
-PanelAnswerReset(answer) {
-    dialog := WinExist("FORMA — сброс находок ahk_class #32770 ahk_pid " ProcessExist())
+PanelAnswerConfirm(title, answer) {
+    dialog := WinExist(title " ahk_class #32770 ahk_pid " ProcessExist())
     if !dialog
         return
     button := DllCall("user32\GetDlgItem", "Ptr", dialog, "Int", answer, "Ptr")
