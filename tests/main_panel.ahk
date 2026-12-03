@@ -642,7 +642,6 @@ TestPanelSettingFinder() {
     PanelSelectView("settings")
     p := UI.panel, d := p.settingFinder, ini := FileRead(CFG.iniFile)
     epoch := ST.inputEpoch, capture := ST.captureSeq, log := FileRead(CFG.logFile, "UTF-8")
-    nativeDefault := SendMessage(0x400, 0, 0, , "ahk_id " UI.gui.Hwnd) ; DM_GETDEFID
     PanelPress(p.settingsFind, 0x20)
     PanelCheck(p.view = "settingSearch" && p.heading.Value = "Поиск настроек" && d.query.Focused
         && d.matches.Length = 10 && d.list.Value = 1 && !d.reset.Enabled && PanelIsVisible(UI.btnEmergency)
@@ -664,8 +663,11 @@ TestPanelSettingFinder() {
     PostMessage(0x100, 0x0D, 0x1C0001, d.query) ; Enter через диспетчер диалога, без глобального нажатия.
     PostMessage(0x101, 0x0D, 0xC01C0001, d.query)
     Sleep(90)
-    PanelCheck(p.view = "settings" && p.stopChoice.Focused && SendMessage(0x400, 0, 0, , "ahk_id " UI.gui.Hwnd) = nativeDefault
-        , "Enter открывает выбранную настройку и не остаётся действием по умолчанию на других страницах")
+    PanelCheck(p.view = "settings", "Enter открывает выбранную настройку, сейчас: " p.view)
+    PanelCheck(p.stopChoice.Focused, "Enter фокусирует список автостопа")
+    ; AHK при -Default возвращает IDOK. Это не кнопка поиска и не действие FORMA.
+    PanelCheck((SendMessage(0x400, 0, 0, , "ahk_id " UI.gui.Hwnd) & 0xFFFF) != openId
+        , "скрытая кнопка поиска больше не является действием Enter")
     PanelClick(p.settingsFind)
     PanelCheck(d.query.Value == " `tАВТОСТОП  " && d.query.Focused, "возврат сохраняет запрос без записи в профиль")
     PanelClick(d.back)
@@ -689,7 +691,12 @@ TestPanelSettingFinder() {
         }
         PanelType(d.query, spec[1])
         PanelCheck(d.matches.Length && d.matches[1].id = spec[2], "найден раздел: " spec[1])
-        PanelClick(d.open)
+        if (spec[2] = "coords") {
+            id := DllCall("user32\GetDlgCtrlID", "Ptr", d.list.Hwnd, "Int")
+            PostMessage(0x111, 0x20000 | id, d.list.Hwnd, , "ahk_id " UI.gui.Hwnd) ; LBN_DBLCLK
+            Sleep(60)
+        } else
+            PanelClick(d.open)
         switch spec[2] {
             case "background", "theme":
                 target := spec[2] = "theme" ? p.themeChoice : p.backgroundChoice

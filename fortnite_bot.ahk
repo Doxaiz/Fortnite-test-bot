@@ -12838,6 +12838,8 @@ PanelOpenSettingResult() {
     global UI
     if (!UI.panel || UI.panel.view != "settingSearch")
         return
+    ; Enter сразу после вставки текста не должен открыть результат прежнего запроса.
+    PanelRenderSettingFinder()
     d := UI.panel.settingFinder, row := d.list.Value
     if (row > 0 && row <= d.matches.Length)
         d.matches[row].open.Call()
