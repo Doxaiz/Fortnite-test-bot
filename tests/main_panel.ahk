@@ -3,7 +3,7 @@
 #Include ../fortnite_bot.ahk
 #SingleInstance Off
 
-; GUI integration only. No Init(), hotkeys or game ticks. Explicit capture uses a synthetic window.
+; GUI integration only. No Init(), global hotkeys or game ticks. Explicit capture uses a synthetic window.
 if (A_Args.Length = 2 && (A_Args[1] = "--window-fixture" || A_Args[1] = "--capture-fixture")) {
     fixture := Gui("-DPIScale", A_Args[2])
     if (A_Args[1] = "--capture-fixture") {
@@ -66,7 +66,8 @@ RunPanelTests() {
         FileAppend("OK: TestPanelWindows`n", "*", "UTF-8-RAW")
         for test in [TestPanelNavigation, TestPanelJournal, TestPanelTheme, TestPanelSettings, TestPanelCoordinates
             , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelExtraXp, TestPanelExtraRoute, TestPanelExtraDiscord, TestPanelShortcuts
-            , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport, TestPanelStartupProbe, TestPanelFallback] {
+            , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport, TestPanelStartupProbe
+            , TestPanelFallback, TestPanelShortcutRegistrations] {
             test()
             FileAppend("OK: " test.Name "`n", "*", "UTF-8-RAW")
         }
@@ -924,8 +925,12 @@ TestPanelShortcuts() {
         edits += control.Type = "Edit"
         buttons += control.Type = "Button"
     }
-    PanelCheck(d.open && edits = 1 && buttons = 2 && d.command.Value = 1 && d.current.Value = "Сейчас: F10"
+    PanelCheck(d.open && edits = 1 && buttons = 3 && d.command.Value = 1 && d.current.Value = "Сейчас: F10"
         && d.edit.Value = "F10" && !d.save.Enabled, "одно поле редактирует только выбранную команду")
+    PanelClick(d.restore)
+    PanelCheck(d.edit.Value = "F8" && d.current.Value = "Сейчас: F10" && d.save.Enabled && !d.restore.Enabled
+        && CFG.hkStart = "F10", "кнопка по умолчанию меняет только черновик")
+    PanelType(d.edit, "F10")
     PanelCheck(FileRead(CFG.iniFile) == ini && FileRead(CFG.logFile, "UTF-8") == log && !UI.hkKeys.Length
         , "просмотр не переназначает клавиши и ничего не сохраняет")
     PanelChooseCombo(d.command, 2)
@@ -944,8 +949,10 @@ TestPanelShortcuts() {
         OnApplyKeys() ; Даже запоздалый вызов не должен применять конфликт.
     }
     PanelCheck(ShortcutShape("!^F11").id = ShortcutShape("^!f11").id
-        && ShortcutShape("$~^F11").rawId = ShortcutShape("^F11").rawId
+        && ShortcutShape("$~^F11").id = ShortcutShape("^F11").id
         && ShortcutShape("<^F11").id != ShortcutShape(">^F11").id
+        && ShortcutShape("F11 Up").id != ShortcutShape("F11").id
+        && ShortcutShape("1Joy01").id = ShortcutShape("Joy1").id
         , "нормализация не путает порядок, регистр и левую/правую клавишу")
     PanelChooseCombo(d.command, 2)
     PanelCheck(d.edit.Value = "Shift + F11" && d.save.Enabled, "черновик остаётся у своей команды")
@@ -954,7 +961,7 @@ TestPanelShortcuts() {
     ST.running := true
     try {
         OnApplyKeys()
-        PanelCheck(!d.save.Enabled && !d.edit.Enabled && InStr(d.result.Value, "Остановите") && !OnResetSettings()
+        PanelCheck(!d.save.Enabled && !d.restore.Enabled && !d.edit.Enabled && InStr(d.result.Value, "Остановите") && !OnResetSettings()
             , "изменение и сброс заблокированы во время сеанса")
     } finally {
         ST.running := false
@@ -1356,10 +1363,72 @@ TestPanelFallback() {
     Log("проверка упрощённой панели")
     WinGetClientPos(, , &w, &h, "ahk_id " UI.gui.Hwnd)
     PanelCheck(UI.visible && !UI.panel && !ST.running && Abs(w - Round(444 * A_ScreenDPI / 96)) <= 1
-        && Abs(h - Round(394 * A_ScreenDPI / 96)) <= 1 && InStr(UI.logEdit.Value, "упрощённой панели")
+        && Abs(h - Round(432 * A_ScreenDPI / 96)) <= 1 && InStr(UI.logEdit.Value, "упрощённой панели")
         , "резервное окно имеет собственный размер и рабочий журнал")
     ToggleGui()
     PanelCheck(!UI.visible, "упрощённую панель можно скрыть")
     ToggleGui()
     PanelCheck(UI.visible && PanelIsVisible(UI.gui), "упрощённая панель возвращается из трея")
+    PanelClick(UI.gui["Горячие клавиши…"])
+    PanelCheck(UI.keyEditor.open && PanelIsVisible(UI.keyGui), "горячие клавиши доступны без основной панели")
+    HideKeySettings()
+}
+
+TestPanelShortcutRegistrations() {
+    global CFG, ST, UI
+    cmd := ShortcutCommands()[1]
+    CFG.hkStart := "^!F11", CFG.hkCheck := "~CapsLock & F12", CFG.hkHud := "<^F2", CFG.hkVision := "F3 Up"
+    fixed := Map("~$Esc", true, "^!q", true, "^F5", true, "^+F5", true)
+    epoch := ST.inputEpoch
+    ; AHK создаёт настоящие записи, но они никогда не сработают в тесте.
+    HotIf((*) => false)
+    try {
+        PanelCheck(ApplyHotkeys() && UI.hkKeys.Length = 11 && UI.hkActive.Count = 13, "привязки прежнего профиля зарегистрированы")
+        CheckPanelRegisteredKeys(fixed, Map("^!F11", true, "~CapsLock & F12", true, "<^F2", true, "F3 Up", true))
+        PanelCheck(InStr(ChangeShortcut(cmd, "WheelDown & F10"), "Прежнее назначение сохранено") && CFG.hkStart = "^!F11"
+            , "ошибка AHK не меняет текущую комбинацию")
+        CheckPanelRegisteredKeys(fixed, Map("^!F11", true))
+        PanelCheck(ChangeShortcut(cmd, "$!^f11") = "", "порядок и $ меняются без отключения одной и той же записи AHK")
+        CheckPanelRegisteredKeys(fixed, Map("^!F11", true))
+        PanelCheck(ChangeShortcut(cmd, "") = "" && CFG.hkStart = "" && !UI.hkActive.Has("start"), "пустая строка отключает назначение")
+        CheckPanelRegisteredKeys(fixed, Map("^!F11", false))
+        PanelCheck(ChangeShortcut(cmd, "^!F11") = "" && UI.hkActive["start"] = "^!F11", "старая запись снова включается")
+        CheckPanelRegisteredKeys(fixed, Map("^!F11", true))
+
+        rounds := CFG.totalRounds, macro := CFG.macroFile
+        FileAppend("# fixture`n", macro, "UTF-8")
+        oldRoute := FileRead(macro, "UTF-8")
+        reply := PanelAnswerConfirm.Bind("FORMA — сброс настроек", 6)
+        SetTimer(reply, 90)
+        try PanelCheck(OnResetSettings(), "подтверждённый сброс корректно считает назначения и записывает профиль")
+        finally SetTimer(reply, 0)
+        PanelCheck(CFG.hkStart = "F8" && UI.hkKeys.Length = 11 && IniRead(CFG.iniFile, "keys", "start") = "F8"
+            && CFG.totalRounds = rounds && FileRead(macro, "UTF-8") == oldRoute && ST.inputEpoch = epoch && !ST.running
+            , "сброс вернул настройки, не меняя маршрут, статистику или ввод")
+        CheckPanelRegisteredKeys(fixed, Map("^!F11", false, "F8", true, "F7", true, "F3", true, "F3 Up", false))
+    } finally {
+        for id, key in UI.hkActive
+            try Hotkey(key, "Off")
+        UI.hkActive.Clear()
+        UI.hkReady := false
+        SyncShortcutRegistrations()
+        HotIf()
+    }
+}
+
+CheckPanelRegisteredKeys(sets*) {
+    ListHotkeys()
+    script := "ahk_id " A_ScriptHwnd
+    try text := ControlGetText("Edit1", script)
+    finally WinHide(script)
+    actual := Map()
+    for line in StrSplit(text, "`n", "`r") {
+        parts := StrSplit(line, "`t")
+        if (parts.Length = 5 && parts[1] != "Type")
+            actual[parts[5]] := parts[2] = "" && !InStr(parts[1], "(no)")
+    }
+    for expected in sets {
+        for key, enabled in expected
+            PanelCheck(actual.Has(key) && actual[key] = enabled, "состояние AHK: " key " → " (enabled ? "вкл" : "выкл") "`n" text)
+    }
 }

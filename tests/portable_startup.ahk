@@ -136,7 +136,7 @@ TestPortableExe(source, scenario, dll) {
 SeedLegacyProfile(folder, ini, logPath) {
     ; Синтетический профиль формата v11.0.11, без [ui], URL и флага автозапуска.
     settings := [["mode", "botMode", "queue"], ["mode", "dryRun", "1"], ["mode", "cloudGaming", "0"]
-        , ["keys", "start", "F10"], ["keys", "dry", "^F9"], ["keys", "menu", "^F1"]
+        , ["keys", "start", "F10"], ["keys", "dry", "^F9"], ["keys", "menu", "^F1"], ["keys", "cover", "v"]
         , ["afk", "matchMaxMin", "17.25"], ["afk", "lobbyDelaySec", "37"], ["afk", "stopAfterMin", "77.5"]
         , ["afk", "maxRounds", "13"], ["afk", "macroInQueue", "0"]
         , ["mode", "teamSafe", "1"], ["mode", "squadAutoLeave", "1"], ["mode", "bg", "1"], ["mode", "smartRestore", "1"]
@@ -228,14 +228,17 @@ CheckPortableShortcuts(win, pid, ini) {
     WaitForPortableText(keyWin, "Прежнее назначение сохранено.")
     PortableCheck(FileRead(ini) == iniBefore, "ошибка регистрации не заменяет прежнее назначение")
 
-    for item in [["Ctrl+F12", "^F12", "Сохранено: Ctrl+F12."], ["", "", "Действие отключено."]
-        , ["F10", "F10", "Сохранено: F10."]] {
+    ClickPortableButton(keyWin, "По умолчанию")
+    WaitForPortableText(keyWin, "По умолчанию: F8.")
+    PortableCheck(ControlGetText(edit) = "F8" && FileRead(ini) == iniBefore, "стандартная клавиша сначала только подставляется")
+    for item in [["F8", "F8", "Сохранено: F8."], ["Ctrl+F12", "^F12", "Сохранено: Ctrl+F12."]
+        , ["", "", "Действие отключено."], ["F10", "F10", "Сохранено: F10."]] {
         ControlSetText(item[1], edit)
         WaitForPortableText(keyWin, "По умолчанию: F8.")
         ClickPortableButton(keyWin, "Сохранить комбинацию")
         WaitForPortableText(keyWin, item[3])
         PortableCheck(IniRead(ini, "keys", "start", "не найдено") = item[2] && IniRead(ini, "keys", "dry") = "^F9"
-            && IniRead(ini, "keys", "menu") = "^F1" && IniRead(ini, "mode", "botMode") = "queue"
+            && IniRead(ini, "keys", "menu") = "^F1" && IniRead(ini, "keys", "cover") = "v" && IniRead(ini, "mode", "botMode") = "queue"
             && Number(IniRead(ini, "afk", "stopAfterMin")) = 77.5, "EXE сохраняет только выбранную клавишу")
     }
     HidePortableDialog(dialog)
