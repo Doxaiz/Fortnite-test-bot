@@ -13032,13 +13032,20 @@ CanEditInputSetup() {
 
 PanelSavePreference(section, values) => PanelSavePreferences(Map(section, values))
 
-PanelSavePreferences(sections) {
+PanelSavePreferences(sections, keepNumberText := false) {
     global UI
     ok := true, ini := IniPath()
     for section, values in sections {
         for key, value in values {
-            try IniWrite(value, ini, section, key)
-            catch as e {
+            try {
+                ; Не переписываем точное старое значение через 17-значное представление float в AHK.
+                if (keepNumberText && IsNumber(value)) {
+                    stored := IniRead(ini, section, key, "")
+                    if (IsNumber(stored) && Number(stored) = Number(value))
+                        continue
+                }
+                IniWrite(value, ini, section, key)
+            } catch as e {
                 ok := false
                 Log("[!] Не удалось сохранить [" section "] " key " в forma.ini" (section = "webhook" ? "." : ": " e.Message))
             }
@@ -14391,7 +14398,7 @@ OnSaveAfkSettings(page, *) {
         if (!AfkActivePage(page) || !CanEditInputSetup())
             return false
         ApplyAfkPreferences(page, sections)
-        saved := PanelSavePreferences(sections)
+        saved := PanelSavePreferences(sections, true)
         if (page = 3)
             ShowAfkCoordDraft(draft)
         else

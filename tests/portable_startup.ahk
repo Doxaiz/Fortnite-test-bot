@@ -186,8 +186,9 @@ CheckLoadedLegacyProfile(win, text, version, pid, ini) {
     afk := IniRead(ini, "afk"), mode := IniRead(ini, "mode")
     ClickPortableButton("ahk_id " dialog, "Сохранить координаты")
     WaitForPortableText("ahk_id " dialog, "Координаты сохранены.", true)
-    PortableCheck(IniRead(ini, "afk") == afk && IniRead(ini, "mode") == mode
-        && IniRead(ini, "coords", "playNormX") = "0.13753", "сохранение координат не меняет лимиты, режим или точную точку")
+    PortableCheck(IniRead(ini, "afk") == afk && IniRead(ini, "mode") == mode, "сохранение координат не меняет лимиты или режим")
+    rawPoint := IniRead(ini, "coords", "playNormX")
+    PortableCheck(rawPoint == "0.13753", "точное значение ненастроенной точки не перезаписывается: " rawPoint)
     HidePortableDialog(dialog)
     ClickPortableButton(win, "‹  Дополнительно")
     WaitForPortableText(win, "XP, маршрут и Discord…", true)

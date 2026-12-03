@@ -819,7 +819,7 @@ TestPanelCoordEditor() {
     PanelSwitchAfk(3)
     PanelClick(d.save[3])
     PanelCheck(CFG.coordRefW = 3840 && CFG.coordRefH = 2160 && CFG.playNormX = point && CFG.playNormY = Round(changedY / 2160, 5)
-        && Number(IniRead(CFG.iniFile, "coords", "coordRefW")) = 3840 && Number(IniRead(CFG.iniFile, "coords", "playNormX")) = point
+        && Number(IniRead(CFG.iniFile, "coords", "coordRefW")) = 3840 && IniRead(CFG.iniFile, "coords", "playNormX") == "0.13753"
         && Number(IniRead(CFG.iniFile, "coords", "playNormY")) = CFG.playNormY && UI.edStopMin.Value = "?"
         && IniRead(CFG.iniFile, "afk") == afk && IniRead(CFG.iniFile, "mode") == mode, "сохранение применяет только базу и точки из [coords]")
     CheckPanelCoordPoints(3840, 2160)
