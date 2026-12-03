@@ -152,7 +152,9 @@ SeedLegacyProfile(folder, ini, logPath) {
     FileAppend("=== Запуск: FORMA v11.0.11 (тестовый журнал) ===`nГотов к работе: проверка окна и HUD`n", logPath, "UTF-8")
     files := Map()
     for fixture in [["run.log.prev", "Предыдущий журнал FORMA (тест)`n"]
-        , ["ЖЕТОН_НАЙДЕН.txt", "Старая находка FORMA (тест)`n"], ["macro.txt", "# FORMA-MACRO v1`n30|mv|1|0`n"]] {
+        , ["ЖЕТОН_НАЙДЕН.txt", "Старая находка FORMA (тест)`n"
+            . "2026-11-18 12:31:14  Жетон пиратского магазина (0.5, 0.4) (сессия: 1, всего: 7)`n"]
+        , ["macro.txt", "# FORMA-MACRO v1`n30|mv|1|0`n"]] {
         path := folder "\" fixture[1]
         FileAppend(fixture[2], path, "UTF-8")
         files[path] := {name:fixture[1], text:FileRead(path, "UTF-8"), size:FileGetSize(path)}
@@ -201,14 +203,32 @@ CheckLoadedLegacyProfile(win, text, version, pid, ini) {
     WaitForPortableText("ahk_id " extra, "Сохранить повтор", true)
     HidePortableDialog(extra)
     CheckPortableShortcuts(win, pid, ini)
+    CheckPortableFindings(win, ini)
+}
+
+CheckPortableFindings(win, ini) {
     ClickPortableButton(win, "Находки")
     WaitForPortableText(win, "Всего: 7", true)
     WaitForPortableText(win, "Старая находка FORMA (тест)")
+    edits := FindPortableSearchEdits(win), savedIni := FileRead(ini)
+    ControlSetText("2026-11-18 12:31", edits.search)
+    WaitForPortableText(win, "По запросу: 1 из 2 · показано 1")
+    PortableCheck(InStr(ControlGetText(edits.view), "Жетон пиратского магазина") && !InStr(ControlGetText(edits.view), "Старая находка")
+        , "дата фильтрует сохранённую историю в EXE")
+    ClickPortableButton(win, "Прочие записи · 0")
+    WaitForPortableText(win, "В выбранной категории нет совпадений")
+    ControlSetText("FORMA (ТЕСТ)", edits.search)
+    WaitForPortableText(win, "По запросу: 1 из 2 · показано 1")
+    PortableCheck(ControlGetText(edits.view) == "Старая находка FORMA (тест)", "текстовый поиск сочетает категорию со старым форматом")
+    ClickPortableButton(win, "Обновить")
+    button := ControlGetHwnd("Найти файл", win)
+    PortableCheck(DllCall("user32\IsWindowEnabled", "Ptr", button, "Int") && ControlGetText(edits.search) == "FORMA (ТЕСТ)"
+        && ControlGetText(edits.view) == "Старая находка FORMA (тест)" && FileRead(ini) == savedIni
+        , "обновление истории не сбрасывает поиск, не меняет профиль и позволяет найти файл")
+    WaitForPortableText(win, "Всего: 7", true)
 }
 
-CheckPortableJournal(win, logPath, ini) {
-    ClickPortableButton(win, "Журнал")
-    WaitForPortableText(win, "Готов к работе: проверка окна и HUD — «Проверка запуска»")
+FindPortableSearchEdits(win) {
     search := 0, view := 0
     for control in WinGetControlsHwnd(win) {
         target := "ahk_id " control
@@ -219,7 +239,14 @@ CheckPortableJournal(win, logPath, ini) {
         else
             search := control
     }
-    PortableCheck(search && view, "видны поиск и список журнала")
+    PortableCheck(search && view, "видны поиск и список")
+    return {search:search, view:view}
+}
+
+CheckPortableJournal(win, logPath, ini) {
+    ClickPortableButton(win, "Журнал")
+    WaitForPortableText(win, "Готов к работе: проверка окна и HUD — «Проверка запуска»")
+    edits := FindPortableSearchEdits(win), search := edits.search, view := edits.view
     clipboard := ClipboardAll(), savedLog := FileRead(logPath, "UTF-8"), savedIni := FileRead(ini)
     try {
         ControlSetText("Готов к работе", search)

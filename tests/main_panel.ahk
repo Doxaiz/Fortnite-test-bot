@@ -66,7 +66,7 @@ RunPanelTests() {
         FileAppend("OK: TestPanelWindows`n", "*", "UTF-8-RAW")
         for test in [TestPanelNavigation, TestPanelJournal, TestPanelJournalReview, TestPanelTheme, TestPanelSettings, TestPanelAfkIsolation, TestPanelCoordinates
             , TestPanelLiveCoords, TestPanelCoordEditor, TestPanelExtraXp, TestPanelExtraRoute, TestPanelExtraDiscord, TestPanelShortcuts
-            , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelActions, TestPanelStartupReport, TestPanelStartupProbe
+            , TestPanelClock, TestPanelAutoStop, TestPanelFinds, TestPanelFindingSearch, TestPanelActions, TestPanelStartupReport, TestPanelStartupProbe
             , TestPanelFallback, TestPanelShortcutRegistrations] {
             test()
             FileAppend("OK: " test.Name "`n", "*", "UTF-8-RAW")
@@ -1283,11 +1283,16 @@ TestPanelFinds() {
     PanelCheck(FileGetSize(CFG.tokenFile) > 48 * 1024 && UI.findingsEdit.Value == RTrim(want, "`n")
         && filters["other"].control.Text = "Прочие записи · 80" && InStr(p.findingsScope.Value, "80 из 80")
         && FileRead(CFG.tokenFile, "UTF-8") == payload, "большой журнал: до 80 последних строк без изменения файла")
+    PanelType(p.findingsSearch, "001")
+    PanelCheck(InStr(p.findingsScope.Value, "По запросу: 0 из 80 · показано 0") && !InStr(UI.findingsEdit.Value, row)
+        , "поиск ограничен прочитанным хвостом, а не открывает весь файл")
+    PanelClick(p.findingsReset)
     original := CFG.tokenFile
     CFG.tokenFile := A_Temp ; Каталог нельзя открыть как файл.
     PanelClick(UI.gui["FindRefresh"])
     PanelCheck(InStr(UI.findingsEdit.Value, "Не удалось прочитать") && filters["all"].control.Text = "Все · —"
-        && UI.findingsTotal.Value = "Всего: 9", "ошибка файла не выдаёт устаревшие числа и не меняет счётчик")
+        && !p.findingsLocate.Enabled && UI.findingsTotal.Value = "Всего: 9"
+        , "ошибка файла не выдаёт устаревшие числа и не меняет счётчик")
     CFG.tokenFile := original
     PanelClick(UI.gui["FindRefresh"])
     PanelCheck(UI.findingsSession.Value = "За сеанс: 2" && UI.findingsTotal.Value = "Всего: 9" && p.resetFinds.Enabled
@@ -1318,6 +1323,85 @@ TestPanelFinds() {
                 && IniRead(CFG.iniFile, "stats", "totalRuntimeSec") = "0" && FileRead(CFG.tokenFile, "UTF-8") == payload
                 && IniRead(CFG.iniFile, "mode") == mode && IniRead(CFG.iniFile, "afk") == afk
                 , "подтверждение обнуляет только статистику, не трогая историю и настройки")
+    }
+}
+
+TestPanelFindingSearch() {
+    global CFG, ST, UI
+    p := UI.panel, filters := p.findingsButtons, original := CFG.tokenFile, path := original ".search"
+    ini := FileRead(CFG.iniFile), log := FileRead(CFG.logFile, "UTF-8"), epoch := ST.inputEpoch, capture := ST.captureSeq
+    session := ST.tokensFound, total := CFG.totalTokens
+    CFG.tokenFile := path
+    try {
+        PanelSelectView("finds")
+        PanelCheck(!p.findingsLocate.Enabled && !p.findingsReset.Enabled && !FileExist(path), "нет файла — некуда переходить")
+        PanelType(p.findingsSearch, " ЖЕТОН ")
+        PanelCheck(InStr(UI.findingsEdit.Value, "Записей пока нет") && p.findingsReset.Enabled,
+            "запрос не выдаётся за причину отсутствия истории")
+        note := "2026-11-18 08:09:10  Заметка: тест+1"
+        token := "2026-11-18 12:31:14  Жетон пиратского магазина (0.5, 0.4) (сессия: 1, всего: 9)"
+        banner := "2026-11-18 12:41:14  Баннер редкой находки (скин/машина/жетон) (сессия: 2, всего: 10)"
+        payload := note "`n" token "`n" banner "`n"
+        FileAppend(payload, path, "UTF-8")
+        UpdateUiStatus()
+        PanelCheck(p.findingsLocate.Enabled && UI.findingsEdit.Value == banner "`n" token
+            && InStr(p.findingsScope.Value, "По запросу: 2 из 3 · показано 2")
+            && filters["all"].control.Text == "Все · 2" && filters["token"].control.Text == "Жетоны · 1"
+            && filters["banner"].control.Text == "Редкие баннеры · 1" && filters["other"].control.Text == "Прочие записи · 0"
+            , "поиск учитывает кириллицу и пробелы, счётчики относятся к совпадениям, а не к сеансу")
+        PanelClick(filters["banner"].control)
+        SendMessage(0xB1, 2, 11, UI.findingsEdit) ; EM_SETSEL
+        extra := "2026-11-18 12:45:00  Заметка: тестт1`n"
+        FileAppend(extra, path, "UTF-8-RAW")
+        payload .= extra
+        UpdateUiStatus()
+        PanelCheck(UI.findingsEdit.Value == banner && SendMessage(0xB0, 0, 0, UI.findingsEdit) = (11 << 16 | 2)
+            && InStr(p.findingsScope.Value, "По запросу: 2 из 4 · показано 1"), "новая строка вне фильтра не сбрасывает выделение")
+        PanelType(p.findingsSearch, "2026-11-18 12:31")
+        PanelCheck(InStr(UI.findingsEdit.Value, "В выбранной категории нет совпадений")
+            && InStr(p.findingsScope.Value, "По запросу: 1 из 4 · показано 0"), "категория и дата пересекаются, совпадения доступны в других категориях")
+        PanelSelectView("home")
+        PanelCheck(!PanelIsVisible(p.findingsSearch) && !PanelIsVisible(p.findingsLocate), "на сеансе нет элементов поиска истории")
+        PanelSelectView("finds")
+        PanelCheck(p.findingsSearch.Value == "2026-11-18 12:31" && p.findingsFilter = "banner", "запрос и категория остаются при переходах")
+        PanelClick(filters["all"].control)
+        PanelCheck(UI.findingsEdit.Value == token, "все категории возвращают совпадение по времени")
+        PanelType(p.findingsSearch, "тест+1")
+        PanelCheck(UI.findingsEdit.Value == note, "поиск буквальный, не регулярное выражение")
+
+        FileSetTime("20261118090000", path)
+        UpdateUiStatus()
+        size := FileGetSize(path)
+        payload := StrReplace(payload, "Заметка: тест+1", "заметка: тест+1", true)
+        FileDelete(path)
+        FileAppend(payload, path, "UTF-8")
+        FileSetTime("20261118090100", path)
+        UpdateUiStatus()
+        PanelCheck(FileGetSize(path) = size && UI.findingsEdit.Value == StrReplace(note, "Заметка", "заметка", true)
+            , "замена равного размера обновляет историю при новом времени изменения, даже если поменялся только регистр")
+        PanelClick(filters["banner"].control)
+        PanelType(p.findingsSearch, "нет такого события")
+        PanelCheck(InStr(UI.findingsEdit.Value, "По запросу ничего не найдено") && filters["all"].control.Text == "Все · 0"
+            , "нет совпадений во всех категориях — отдельная подсказка")
+        PanelClick(p.findingsReset)
+        PanelCheck(p.findingsSearch.Value == "" && !p.findingsReset.Enabled && p.findingsSearch.Focused
+            && p.findingsFilter = "banner" && UI.findingsEdit.Value == banner
+            , "сброс запроса возвращает фокус, но не меняет выбранную категорию")
+        PanelCheck(FileRead(path, "UTF-8") == payload && FileGetSize(path) = size && FileRead(CFG.iniFile) == ini
+            && ST.tokensFound = session && CFG.totalTokens = total && FileRead(CFG.logFile, "UTF-8") == log
+            && ST.inputEpoch = epoch && ST.captureSeq = capture && !ST.running, "поиск не меняет файлы, счётчики, ввод и захват")
+        FileDelete(path)
+        ; Файл мог исчезнуть после отрисовки кнопки. Проводник не запускается, список обновляется.
+        PanelClick(p.findingsLocate)
+        PanelCheck(!p.findingsLocate.Enabled && InStr(UI.findingsEdit.Value, "Записей пока нет") && !FileExist(path)
+            , "кнопка перепроверяет доступность файла перед открытием папки")
+    } finally {
+        CFG.tokenFile := original
+        p.findingsSearch.Value := ""
+        PanelSetFindingsFilter("all")
+        RefreshPanelFindings(true)
+        if FileExist(path)
+            FileDelete(path)
     }
 }
 

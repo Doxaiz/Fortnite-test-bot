@@ -12482,34 +12482,43 @@ ReadPanelFindingRows(path) {
     return rows
 }
 
+PanelHasFindingsFile(path) {
+    attrs := FileExist(path)
+    return attrs != "" && !InStr(attrs, "D")
+}
+
+PanelLocateFindings(*) {
+    global CFG, UI
+    if (!UI.panel || UI.panel.view != "finds")
+        return
+    path := CFG.tokenFile
+    if !PanelHasFindingsFile(path) {
+        RefreshPanelFindings(true)
+        return
+    }
+    try Run('explorer.exe /select,"' path '"')
+    catch
+        Flash("Не удалось показать файл истории в Проводнике", 2600)
+}
+
 PanelLoadFindings(force := false) {
     global CFG, UI
-    p := UI.panel
-    size := -1
-    try size := FileGetSize(CFG.tokenFile)
-    key := CFG.tokenFile "|" size
-    if (!force && key = p.findingsKey)
+    p := UI.panel, path := CFG.tokenFile, size := -1, modified := ""
+    try {
+        size := FileGetSize(path)
+        modified := FileGetTime(path)
+    }
+    key := path "|" size "|" modified
+    if (!force && key == p.findingsKey)
         return false
     failed := false
-    try rows := ReadPanelFindingRows(CFG.tokenFile)
+    try rows := ReadPanelFindingRows(path)
     catch {
         rows := [], failed := true
     }
-    counts := Map("all", rows.Length, "token", 0, "banner", 0, "other", 0)
-    for row in rows
-        counts[row.kind] += 1
-    p.findingsRows := rows, p.findingsCounts := counts, p.findingsError := failed, p.findingsKey := key
+    p.findingsRows := rows, p.findingsError := failed, p.findingsKey := key
+    p.findingsLocate.Enabled := PanelHasFindingsFile(path)
     return true
-}
-
-PanelUpdateFindingButtons(buttons) {
-    global UI
-    p := UI.panel
-    for kind, item in buttons {
-        text := item.label " · " (p.findingsError ? "—" : p.findingsCounts[kind])
-        if (item.control.Text != text)
-            item.control.Text := text
-    }
 }
 
 RefreshPanelFindings(force := false) {
@@ -12526,34 +12535,64 @@ RefreshPanelFindings(force := false) {
 
 PanelSetFindingsFilter(kind, *) {
     global UI
-    p := UI.panel, previous := p.findingsFilter
-    if (kind = previous)
+    p := UI.panel
+    if (!p || p.view != "finds" || kind = p.findingsFilter)
         return
-    p.findingsFilter := kind
+    previous := p.findingsFilter, p.findingsFilter := kind
     PanelRenderFindings()
     p.findingsButtons[previous].control.Redraw()
     p.findingsButtons[kind].control.Redraw()
 }
 
-PanelRenderFindings() {
+PanelResetFindingsSearch(*) {
     global UI
-    p := UI.panel, text := "", shown := 0, counts := p.findingsCounts
+    p := UI.panel
+    if (!p || p.view != "finds")
+        return
+    p.findingsSearch.Value := ""
+    PanelRenderFindings()
+    p.findingsSearch.Focus()
+}
+
+PanelRenderFindings(*) {
+    global UI
+    p := UI.panel
+    if (!p || p.view != "finds")
+        return
+    search := p.findingsSearch.Value, query := Trim(search), total := p.findingsRows.Length
+    text := "", counts := Map("all", 0, "token", 0, "banner", 0, "other", 0)
+    ; Счётчики категорий показывают совпадения по запросу во всём прочитанном хвосте.
     for row in p.findingsRows {
-        if (p.findingsFilter = "all" || p.findingsFilter = row.kind) {
+        if (query != "" && !InStr(row.text, query, "Locale"))
+            continue
+        counts["all"] += 1
+        counts[row.kind] += 1
+        if (p.findingsFilter = "all" || p.findingsFilter = row.kind)
             text .= row.text "`n"
-            shown += 1
-        }
     }
-    PanelUpdateFindingButtons(p.findingsButtons)
+    for kind, item in p.findingsButtons {
+        label := item.label " · " (p.findingsError ? "—" : counts[kind])
+        if (item.control.Text != label)
+            item.control.Text := label
+    }
+    shown := counts[p.findingsFilter]
     if p.findingsError
         text := "Не удалось прочитать ЖЕТОН_НАЙДЕН.txt. Повторите попытку кнопкой «Обновить»."
-    else if !counts["all"]
+    else if !total
         text := "Записей пока нет. Источник: ЖЕТОН_НАЙДЕН.txt рядом с FORMA."
+    else if !counts["all"]
+        text := "По запросу ничего не найдено в последних записях. Измените запрос или найдите полный файл истории."
     else if !shown
-        text := "В выбранной категории нет записей. Нажмите «Все», чтобы вернуться к журналу."
-    PanelPut(UI.findingsEdit, RTrim(text, "`n"))
+        text := query = "" ? "В выбранной категории нет записей. Нажмите «Все», чтобы увидеть историю."
+            : "В выбранной категории нет совпадений. Нажмите «Все», чтобы увидеть результаты поиска."
+    text := RTrim(text, "`n")
+    ; Сохраняем выделение и прокрутку при обновлении, если сам результат не изменился.
+    if !(p.findingsText == text)
+        UI.findingsEdit.Value := text, p.findingsText := text
+    scope := query = "" ? "Показано " shown " из " total : "По запросу: " counts["all"] " из " total " · показано " shown
     PanelPut(p.findingsScope, p.findingsError ? "История недоступна · общие счётчики не изменены."
-        : "Показано " shown " из " counts["all"] " · до 80 строк из последних 48 КиБ · новые сверху")
+        : scope " · до 80 строк из последних 48 КиБ · новые сверху")
+    p.findingsReset.Enabled := search != ""
 }
 
 PanelBuildSidebar() {
@@ -12845,14 +12884,21 @@ PanelBuildFinds() {
     UI.findingsTotal := PanelText([380, 110, 165, 25], "Всего: 0", 12, "bold")
     p.resetFinds := PanelButton([573, 105, 168, 32], "Сбросить счётчики…", OnPanelResetFinds, , , , 9)
     PanelButton([751, 105, 119, 32], "Обновить", (*) => RefreshPanelFindings(true), , , , 9, "FindRefresh")
-    PanelText([198, 148, 672, 32], "Локальные отметки с экрана, в том числе DryRun. Это не инвентарь Epic.", 10, "norm", "muted")
+    PanelText([198, 148, 672, 27], "Локальные отметки с экрана, в том числе DryRun. Это не инвентарь Epic.", 10, "norm", "muted", "card", "+0x200")
+    PanelText([198, 184, 52, 29], "Поиск", 10, "bold", "muted", "card", "+0x200")
+    p.findingsSearch := PanelAdd("Edit", [254, 184, 342, 29], "", 10, "norm", "ink", "well", "-Multi -E0x200 +Border Limit128")
+    cue := "Дата, время или текст записи"
+    SendMessage(0x1501, 0, StrPtr(cue), p.findingsSearch) ; EM_SETCUEBANNER
+    p.findingsSearch.OnEvent("Change", PanelRenderFindings)
+    p.findingsReset := PanelButton([606, 184, 127, 29], "Сбросить поиск", PanelResetFindingsSearch, , , , 9)
+    p.findingsLocate := PanelButton([743, 184, 127, 29], "Найти файл", PanelLocateFindings, , , , 9)
     for spec in [["all", "Все", 198, 112], ["token", "Жетоны", 320, 151]
         , ["banner", "Редкие баннеры", 481, 189], ["other", "Прочие записи", 680, 190]] {
-        control := PanelButton([spec[3], 188, spec[4], 33], spec[2], PanelSetFindingsFilter.Bind(spec[1]), "filter", , spec[1])
+        control := PanelButton([spec[3], 225, spec[4], 33], spec[2], PanelSetFindingsFilter.Bind(spec[1]), "filter", , spec[1])
         p.findingsButtons[spec[1]] := {control:control, label:spec[2]}
     }
-    p.findingsScope := PanelText([198, 232, 672, 20], "", 9, "norm", "muted")
-    UI.findingsEdit := PanelAdd("Edit", [198, 259, 672, 291], "", 10, "norm", "ink", "well", "ReadOnly VScroll -E0x200")
+    p.findingsScope := PanelText([198, 268, 672, 22], "", 9, "norm", "muted", "card", "+0x200")
+    UI.findingsEdit := PanelAdd("Edit", [198, 299, 672, 251], "", 10, "norm", "ink", "well", "ReadOnly VScroll -E0x200 +0x100")
 }
 
 PanelBuildStartup() {
@@ -13092,7 +13138,7 @@ BuildGui() {
         , windowAt:0, windowTarget:0, actionKey:"", actionHwnd:0, actionGeneration:0
         , startupShown:0, startupProbe:0, startupTesting:false
         , logDirty:false, logHeld:false, logSeen:0, logRows:[], logShown:0, logText:"", logDisplay:"", logMessage:""
-        , findingsButtons:Map(), findingsFilter:"all", findingsKey:"", findingsRows:[], findingsCounts:Map(), findingsError:false}
+        , findingsButtons:Map(), findingsFilter:"all", findingsKey:"", findingsRows:[], findingsText:"", findingsError:false}
     UI.panel := p
     g.BackColor := p.colors.canvas
     PanelArtStart(p)
